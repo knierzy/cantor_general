@@ -30,8 +30,7 @@ st.set_page_config(layout="wide", page_title="Cantor Grids")
 st.title("Cantor Grids – Four-Parameter Compositional Visualization")
 st.caption("")
 
-# TEMPORARY diagnostic line
-st.write()
+
 
 st.caption(
     "Define four compositional parameters, create subgroup fields from parameter ranges, "
