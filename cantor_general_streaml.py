@@ -651,13 +651,13 @@ def build_dynamic_axis_titles(labels):
 
     x_size = dynamic_axis_font_size(
         x_title,
-        base_size=36,
-        min_size=18
+        base_size=30,
+        min_size=15
     )
     y_size = dynamic_axis_font_size(
         y_title,
-        base_size=36,
-        min_size=18
+        base_size=30,
+        min_size=15
     )
 
     return x_title, y_title, x_size, y_size
@@ -2545,7 +2545,7 @@ fig.update_layout(
         tickvals=tickvals,
         ticktext=ticktext,
         tickangle=0,
-        tickfont=dict(size=22, color="black"),
+        tickfont=dict(size=19, color="black"),
         automargin=True,
         showgrid=False,
         zeroline=False,
@@ -2560,7 +2560,7 @@ fig.update_layout(
         range=[0, 100],
         constrain="domain",
         dtick=10,
-        tickfont=dict(size=22, color="black"),
+        tickfont=dict(size=19, color="black"),
         automargin=True,
         showgrid=False,
         zeroline=False,
