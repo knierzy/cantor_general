@@ -651,13 +651,13 @@ def build_dynamic_axis_titles(labels):
 
     x_size = dynamic_axis_font_size(
         x_title,
-        base_size=28,
-        min_size=14
+        base_size=36,
+        min_size=18
     )
     y_size = dynamic_axis_font_size(
         y_title,
-        base_size=28,
-        min_size=14
+        base_size=36,
+        min_size=18
     )
 
     return x_title, y_title, x_size, y_size
@@ -2063,6 +2063,7 @@ else:
     padding_top_px = 18 * legend_scale
     padding_bottom_px = 24 * legend_scale
     gap_before_groups_px = 18 * legend_scale
+    reference_fs = int(27 * legend_scale)
 
     overlap_header_px = overlap_header_fs * 1.4
     overlap_block_px = (18 * legend_scale + overlap_header_fs * 1.45 + overlap_fs * 1.45 + 12 * legend_scale)
@@ -2070,6 +2071,7 @@ else:
     legend_height_px = (
         padding_top_px
         + title_fs * 1.35
+        + 2 * reference_fs * 1.35
         + gap_before_groups_px
         + n_subgroups * subgroup_line_px
         + overlap_block_px
@@ -2087,7 +2089,8 @@ else:
     )
     width_entries = [
         (distance_title, title_fs, True),
-        (f"Reference: {ref_text_for_width} ({ref_note_for_width})", int(22 * legend_scale), False),
+        (f"Reference: {ref_text_for_width}", reference_fs, False),
+        (f"({ref_note_for_width})", reference_fs, False),
         ("◧◨ Subgroup field overlap", overlap_header_fs, True),
         (overlap_summary_text, overlap_fs, False),
         (parameter_mapping_plain, parameter_mapping_fs, False),
@@ -2111,8 +2114,8 @@ else:
     )
     stats_legend_text = (
         f"<span style='font-size:{title_fs}px; font-weight:bold;'>{distance_title}</span><br>"
-        f"<span style='font-size:{int(22 * legend_scale)}px; font-style:italic;'>"
-        f"Reference: {ref_text} ({reference_note})</span><br><br>"
+        f"<span style='font-size:{reference_fs}px; font-style:italic;'>"
+        f"Reference: {ref_text}<br>({reference_note})</span><br><br>"
     )
 
     sorted_legend_subgroups = sorted(
@@ -2542,7 +2545,7 @@ fig.update_layout(
         tickvals=tickvals,
         ticktext=ticktext,
         tickangle=0,
-        tickfont=dict(size=18, color="black"),
+        tickfont=dict(size=22, color="black"),
         automargin=True,
         showgrid=False,
         zeroline=False,
@@ -2557,7 +2560,7 @@ fig.update_layout(
         range=[0, 100],
         constrain="domain",
         dtick=10,
-        tickfont=dict(size=18, color="black"),
+        tickfont=dict(size=22, color="black"),
         automargin=True,
         showgrid=False,
         zeroline=False,
