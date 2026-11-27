@@ -503,14 +503,15 @@ def add_overlap_hatching(
     hatch_width=1.60,        # kept for compatibility
     outline_alpha=1.0,
     outline_width=2.0,
-    fill_alpha=1.0
+    fill_alpha=1.0,
+    outline_color="#A000FF"
 ):
     """
     Highlight ONLY the true geometric intersections of the individual
     subgroup rectangles.
 
     Each AB slice is treated separately.
-    Overlap areas are indicated by a black outline only.
+    Overlap areas are indicated by an alternating colored/white outline.
     No additional fill and no X markers are drawn.
     """
 
@@ -556,10 +557,10 @@ def add_overlap_hatching(
                     continue
 
                 # ------------------------------------------------
-                # Overlap: alternating black/yellow outline
+                # Overlap: alternating colored/white outline
                 # ------------------------------------------------
                 segment_length = 0.5
-                colors = ["black", "white"]
+                colors = [outline_color, "white"]
 
                 # Vertical sides
                 for x_side in [x0, x1]:
@@ -593,7 +594,7 @@ def add_overlap_hatching(
                         y=[y0, y0],
                         mode="lines",
                         line=dict(
-                            color="black",
+                            color=outline_color,
                             width=outline_width
                         ),
                         hoverinfo="skip",
@@ -607,7 +608,7 @@ def add_overlap_hatching(
                         y=[y1, y1],
                         mode="lines",
                         line=dict(
-                            color="black",
+                            color=outline_color,
                             width=outline_width
                         ),
                         hoverinfo="skip",
@@ -1682,7 +1683,24 @@ cantor_grid_opacity = 1.0 - cantor_grid_transparency / 100.0
 show_overlap_hatching = st.checkbox(
     "Highlight subgroup overlap",
     value=True,
-    help="Adds a subtle diagonal hatch only where subgroup fields geometrically overlap."
+    help="Highlights only true geometric intersections with a colored/white outline."
+)
+
+overlap_palette = {
+    "Violet / White": "#A000FF",
+    "Yellow / White": "#FFD700",
+    "Magenta / White": "#FF00AA",
+    "Black / White": "#000000",
+    "Cyan / White": "#00BFFF",
+}
+overlap_style = st.selectbox(
+    "Overlap outline color", list(overlap_palette),
+    disabled=not show_overlap_hatching,
+)
+overlap_color = overlap_palette[overlap_style]
+overlap_outline_width = st.slider(
+    "Overlap outline width", 0.5, 6.0, 3.0, 0.1,
+    disabled=not show_overlap_hatching,
 )
 
 # Multivariate distance metric. The recommended default depends on the task:
@@ -2027,7 +2045,7 @@ if has_samples:
 
     stats_legend_text += (
         f"<br><span style='font-size:{overlap_header_fs}px; font-weight:bold;'>"
-        "<span style='font-family:Arial,sans-serif; font-weight:bold;'>◧◨</span> Subgroup field overlap</span><br>"
+        f"<span style='font-family:Arial,sans-serif; font-weight:bold; color:{overlap_color};'>◧◨</span> Subgroup field overlap</span><br>"
         f"<span style='font-size:{overlap_fs}px;'>"
         f"{overlap_summary_text}</span><br>"
         f"<br><span style='font-size:{parameter_mapping_fs}px;'>"
@@ -2119,7 +2137,7 @@ else:
 
     stats_legend_text += (
         f"<br><span style='font-size:{overlap_header_fs}px; font-weight:bold;'>"
-        "<span style='font-family:Arial,sans-serif; font-weight:bold;'>◧◨</span> Subgroup field overlap</span><br>"
+        f"<span style='font-family:Arial,sans-serif; font-weight:bold; color:{overlap_color};'>◧◨</span> Subgroup field overlap</span><br>"
         f"<span style='font-size:{overlap_fs}px;'>"
         f"{overlap_summary_text}</span><br>"
         f"<br><span style='font-size:{parameter_mapping_fs}px;'>"
@@ -2244,7 +2262,8 @@ if show_subgroups and generated_subgroups:
             hatch_alpha=0.70,
             hatch_width=1.60,
             outline_alpha=0.75,
-            outline_width=2.20
+            outline_width=overlap_outline_width,
+            outline_color=overlap_color
         )
 
 # Continuous subgroup-distance colorbar when no sample points are plotted.
