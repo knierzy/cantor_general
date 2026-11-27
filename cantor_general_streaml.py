@@ -2624,11 +2624,7 @@ fig.update_layout(
 )
 
 
-st.plotly_chart(
-    fig,
-    use_container_width=False,
-    theme=None,
-    config={"responsive": False}
+st.plotly_chart(fig, use_container_width=True)
 )
 
 # ========================================================
