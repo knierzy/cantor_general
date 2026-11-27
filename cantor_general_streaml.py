@@ -2235,6 +2235,7 @@ if show_subgroups and generated_subgroups:
                     x=[label_x],
                     y=[label_y],
                     mode="text",
+                    meta="subgroup_abbreviation",
                     text=[f"<b>{short_label}</b>"],
                     textposition="middle center",
                     textfont=dict(
@@ -2483,6 +2484,7 @@ if has_samples:
                     x=[label_x],
                     y=[label_y],
                     mode="text",
+                    meta="subgroup_abbreviation",
                     text=[f"<b>{short_label}</b>"],
                     textposition="middle center",
                     textfont=dict(size=subgroup_label_size, color="black", family="Arial Black"),
@@ -2506,6 +2508,12 @@ if has_samples:
             showlegend=False
         )
     )
+
+
+# Draw subgroup abbreviations last, above overlap outlines and sample markers.
+label_traces = [t for t in fig.data if t.meta == "subgroup_abbreviation"]
+other_traces = [t for t in fig.data if t.meta != "subgroup_abbreviation"]
+fig.data = tuple(other_traces + label_traces)
 
 
 tickvals = list(X_LABELS.keys())
