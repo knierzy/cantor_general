@@ -10,7 +10,7 @@ import plotly.graph_objects as go
 from plotly.colors import sample_colorscale
 import streamlit as st
 import math
-
+st
 # ------------------------------------------------------------
 # Find Chromium / Chrome for Kaleido PNG export
 # ------------------------------------------------------------
@@ -2625,7 +2625,12 @@ fig.update_layout(
 )
 
 
-st.plotly_chart(fig, use_container_width=True)
+st.plotly_chart(
+    fig,
+    use_container_width=False,
+    theme=None,
+    config={"responsive": False}
+)
 
 # ========================================================
 # Export figure — same dimensions as the displayed figure
