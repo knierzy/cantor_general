@@ -2627,7 +2627,92 @@ fig.update_layout(
 )
 
 
-st.plotly_chart(fig, use_container_width=True)
+# Interactive inset is rendered entirely in the browser, without Streamlit reruns.
+import streamlit.components.v1 as components
+import json
+
+show_zoom_inset = st.checkbox("Enable interactive zoom inset", value=False)
+if not show_zoom_inset:
+    st.plotly_chart(fig, use_container_width=True)
+else:
+    c1, c2, c3 = st.columns(3)
+    inset_width = c1.slider("Inset width (%)", 15, 50, 38)
+    inset_height = c2.slider("Inset height (%)", 15, 50, 38)
+    inset_connections = c3.checkbox("Show connecting lines", value=True)
+    st.caption("Use Draw rectangle in the toolbar and drag over a region. Draw again to replace it. Reset inset removes it. Use Download PNG with inset for export.")
+    inset_options = json.dumps(dict(width=inset_width/100, height=inset_height/100,
+                                    connections=inset_connections, legendRight=legend_x1,
+                                    exportWidth=int(PLOT_WIDTH), exportHeight=int(PLOT_HEIGHT)))
+    inset_js = r"""
+(function() {
+ const gd = document.getElementById('{plot_id}');
+ const opt = __OPTIONS__;
+ const baseShapes = JSON.parse(JSON.stringify(gd.layout.shapes || []));
+ const baseData = gd.data.slice();
+ const baseCount = baseData.length;
+ const xr = gd.layout.xaxis.range.slice(), yr = gd.layout.yaxis.range.slice();
+ let busy = false;
+ let current = null;
+ const bar = document.createElement('div');
+ bar.style.cssText = 'display:flex;gap:12px;padding:5px;font:14px Arial';
+ gd.parentNode.insertBefore(bar, gd);
+ function button(label, fn) { const b=document.createElement('button'); b.textContent=label; b.onclick=fn; bar.appendChild(b); }
+ button('Draw rectangle', () => Plotly.relayout(gd,{dragmode:'drawrect'}));
+ button('Reset inset', () => render(null));
+ button('Download PNG with inset', () => Plotly.downloadImage(gd,{format:'png',filename:'cantor_grid_inset',width:opt.exportWidth,height:opt.exportHeight,scale:2}));
+ function intersects(t,r) {
+   if (!t.x || !t.y || !t.x.length || !t.y.length) return false;
+   if ((t.marker && t.marker.showscale) || t.showscale) return false;
+   const xs=Array.from(t.x).filter(Number.isFinite), ys=Array.from(t.y).filter(Number.isFinite);
+   return xs.length && ys.length && Math.max(...xs)>=r.x0 && Math.min(...xs)<=r.x1 && Math.max(...ys)>=r.y0 && Math.min(...ys)<=r.y1;
+ }
+ function paperX(x){return (x-xr[0])/(xr[1]-xr[0]);}
+ function paperY(y){return (y-yr[0])/(yr[1]-yr[0]);}
+ async function render(r) {
+   if(busy) return; busy=true;
+   try {
+     if(gd.data.length>baseCount) await Plotly.deleteTraces(gd,Array.from({length:gd.data.length-baseCount},(_,i)=>baseCount+i));
+     current=r;
+     if(!r){await Plotly.relayout(gd,{shapes:baseShapes,xaxis2:null,yaxis2:null,dragmode:'drawrect'});return;}
+     const left=Math.min(0.94-opt.width,Math.max(0.30,opt.legendRight+0.035));
+     const right=left+opt.width, top=0.94, bottom=top-opt.height;
+     const shapes=baseShapes.slice();
+     const line={color:'#333333',width:1.5};
+     shapes.push({type:'rect',xref:'x',yref:'y',...r,line,fillcolor:'rgba(0,0,0,0)',editable:false});
+     if(opt.connections){
+       shapes.push({type:'line',xref:'paper',yref:'paper',x0:paperX(r.x0),y0:paperY(r.y1),x1:left,y1:bottom,line});
+       shapes.push({type:'line',xref:'paper',yref:'paper',x0:paperX(r.x1),y0:paperY(r.y1),x1:right,y1:bottom,line});
+     }
+     for(const sh of baseShapes){
+       if(sh.type==='line' && (!sh.xref || sh.xref==='x') && (!sh.yref || sh.yref==='y')) shapes.push({...sh,xref:'x2',yref:'y2'});
+     }
+     const tx=gd.layout.xaxis.tickvals || [], tt=gd.layout.xaxis.ticktext || [];
+     const ticks=tx.map((v,i)=>[v,tt[i]]).filter(v=>v[0]>=r.x0&&v[0]<=r.x1);
+     await Plotly.relayout(gd,{shapes,xaxis2:{domain:[left,right],range:[r.x0,r.x1],anchor:'y2',fixedrange:true,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'#333',tickvals:ticks.map(v=>v[0]),ticktext:ticks.map(v=>v[1]),tickfont:{size:11},ticks:'outside'},yaxis2:{domain:[bottom,top],range:[r.y0,r.y1],anchor:'x2',fixedrange:true,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'#333',tickfont:{size:11},ticks:'outside'},dragmode:'drawrect'});
+     const copies=[{type:'scatter',mode:'none',x:[r.x0,r.x1,r.x1,r.x0,r.x0],y:[r.y0,r.y0,r.y1,r.y1,r.y0],fill:'toself',fillcolor:'white',hoverinfo:'skip',showlegend:false,xaxis:'x2',yaxis:'y2'}];
+     for(const t of baseData){if(!intersects(t,r))continue;const c={...t,xaxis:'x2',yaxis:'y2',showlegend:false};delete c.uid; if(c.marker)c.marker={...c.marker,showscale:false}; copies.push(c);}
+     await Plotly.addTraces(gd,copies);
+   } finally {busy=false;}
+ }
+ gd.on('plotly_relayout',function(e){
+   if(busy)return;
+   if(!Object.keys(e).some(k=>k==='shapes'||k.startsWith('shapes[')))return;
+   const ss=gd.layout.shapes||[];
+   const sh=Array.from(ss).reverse().find(s=>s.type==='rect'&&s.editable!==false&&(!s.xref||s.xref==='x')&&(!s.yref||s.yref==='y'));
+   if(!sh)return;
+   const r={x0:Math.min(+sh.x0,+sh.x1),x1:Math.max(+sh.x0,+sh.x1),y0:Math.min(+sh.y0,+sh.y1),y1:Math.max(+sh.y0,+sh.y1)};
+   if(r.x1-r.x0>0.01&&r.y1-r.y0>0.01)render(r);
+ });
+})();
+""".replace("__OPTIONS__", inset_options)
+    fig.update_layout(dragmode="drawrect", newshape=dict(line=dict(color="#333333", width=2), fillcolor="rgba(0,0,0,0)"))
+    html = fig.to_html(full_html=False, include_plotlyjs=True, post_script=inset_js,
+                       config=dict(responsive=True, displaylogo=False, modeBarButtonsToAdd=["drawrect", "eraseshape"]))
+    # Fit the original figure to the iframe width while preserving its aspect ratio.
+    html = '<style>body{margin:0} .plotly-graph-div{width:100%!important}</style>' + html
+    components.html(html, height=int(PLOT_HEIGHT)+65, scrolling=True)
+    st.caption("The regular PNG download below exports the overview only. Use the browser button above to include the inset.")
+
 
 
 # ========================================================
