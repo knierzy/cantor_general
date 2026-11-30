@@ -30,8 +30,7 @@ st.set_page_config(layout="wide", page_title="Cantor Grids")
 st.title("Cantor Grids – Four-Parameter Compositional Visualization")
 st.caption("")
 
-# TEMPORARY diagnostic line
-st.write()
+
 
 st.caption(
     "Define four compositional parameters, create subgroup fields from parameter ranges, "
@@ -503,14 +502,15 @@ def add_overlap_hatching(
     hatch_width=1.60,        # kept for compatibility
     outline_alpha=1.0,
     outline_width=2.0,
-    fill_alpha=1.0
+    fill_alpha=1.0,
+    outline_color="#A000FF"
 ):
     """
     Highlight ONLY the true geometric intersections of the individual
     subgroup rectangles.
 
     Each AB slice is treated separately.
-    Overlap areas are indicated by a black outline only.
+    Overlap areas are indicated by an alternating colored/white outline.
     No additional fill and no X markers are drawn.
     """
 
@@ -556,10 +556,10 @@ def add_overlap_hatching(
                     continue
 
                 # ------------------------------------------------
-                # Overlap: alternating black/yellow outline
+                # Overlap: alternating colored/white outline
                 # ------------------------------------------------
                 segment_length = 0.5
-                colors = ["black", "white"]
+                colors = [outline_color, "white"]
 
                 # Vertical sides
                 for x_side in [x0, x1]:
@@ -593,7 +593,7 @@ def add_overlap_hatching(
                         y=[y0, y0],
                         mode="lines",
                         line=dict(
-                            color="black",
+                            color=outline_color,
                             width=outline_width
                         ),
                         hoverinfo="skip",
@@ -607,7 +607,7 @@ def add_overlap_hatching(
                         y=[y1, y1],
                         mode="lines",
                         line=dict(
-                            color="black",
+                            color=outline_color,
                             width=outline_width
                         ),
                         hoverinfo="skip",
@@ -651,13 +651,13 @@ def build_dynamic_axis_titles(labels):
 
     x_size = dynamic_axis_font_size(
         x_title,
-        base_size=28,
-        min_size=14
+        base_size=34,
+        min_size=17
     )
     y_size = dynamic_axis_font_size(
         y_title,
-        base_size=28,
-        min_size=14
+        base_size=34,
+        min_size=17
     )
 
     return x_title, y_title, x_size, y_size
@@ -1682,7 +1682,24 @@ cantor_grid_opacity = 1.0 - cantor_grid_transparency / 100.0
 show_overlap_hatching = st.checkbox(
     "Highlight subgroup overlap",
     value=True,
-    help="Adds a subtle diagonal hatch only where subgroup fields geometrically overlap."
+    help="Highlights only true geometric intersections with a colored/white outline."
+)
+
+overlap_palette = {
+    "Violet / White": "#A000FF",
+    "Yellow / White": "#FFD700",
+    "Magenta / White": "#FF00AA",
+    "Black / White": "#000000",
+    "Cyan / White": "#00BFFF",
+}
+overlap_style = st.selectbox(
+    "Overlap outline color", list(overlap_palette),
+    disabled=not show_overlap_hatching,
+)
+overlap_color = overlap_palette[overlap_style]
+overlap_outline_width = st.slider(
+    "Overlap outline width", 0.5, 6.0, 3.0, 0.1,
+    disabled=not show_overlap_hatching,
 )
 
 # Multivariate distance metric. The recommended default depends on the task:
@@ -2027,7 +2044,7 @@ if has_samples:
 
     stats_legend_text += (
         f"<br><span style='font-size:{overlap_header_fs}px; font-weight:bold;'>"
-        "<span style='font-family:Arial,sans-serif; font-weight:bold;'>◧◨</span> Subgroup field overlap</span><br>"
+        f"<span style='font-family:Arial,sans-serif; font-weight:bold; color:{overlap_color};'>◧◨</span> Subgroup field overlap</span><br>"
         f"<span style='font-size:{overlap_fs}px;'>"
         f"{overlap_summary_text}</span><br>"
         f"<br><span style='font-size:{parameter_mapping_fs}px;'>"
@@ -2046,6 +2063,7 @@ else:
     padding_top_px = 18 * legend_scale
     padding_bottom_px = 24 * legend_scale
     gap_before_groups_px = 18 * legend_scale
+    reference_fs = int(27 * legend_scale)
 
     overlap_header_px = overlap_header_fs * 1.4
     overlap_block_px = (18 * legend_scale + overlap_header_fs * 1.45 + overlap_fs * 1.45 + 12 * legend_scale)
@@ -2053,6 +2071,7 @@ else:
     legend_height_px = (
         padding_top_px
         + title_fs * 1.35
+        + 2 * reference_fs * 1.35
         + gap_before_groups_px
         + n_subgroups * subgroup_line_px
         + overlap_block_px
@@ -2070,7 +2089,8 @@ else:
     )
     width_entries = [
         (distance_title, title_fs, True),
-        (f"Reference: {ref_text_for_width} ({ref_note_for_width})", int(22 * legend_scale), False),
+        (f"Reference: {ref_text_for_width}", reference_fs, False),
+        (f"({ref_note_for_width})", reference_fs, False),
         ("◧◨ Subgroup field overlap", overlap_header_fs, True),
         (overlap_summary_text, overlap_fs, False),
         (parameter_mapping_plain, parameter_mapping_fs, False),
@@ -2094,8 +2114,8 @@ else:
     )
     stats_legend_text = (
         f"<span style='font-size:{title_fs}px; font-weight:bold;'>{distance_title}</span><br>"
-        f"<span style='font-size:{int(22 * legend_scale)}px; font-style:italic;'>"
-        f"Reference: {ref_text} ({reference_note})</span><br><br>"
+        f"<span style='font-size:{reference_fs}px; font-style:italic;'>"
+        f"Reference: {ref_text}<br>({reference_note})</span><br><br>"
     )
 
     sorted_legend_subgroups = sorted(
@@ -2119,7 +2139,7 @@ else:
 
     stats_legend_text += (
         f"<br><span style='font-size:{overlap_header_fs}px; font-weight:bold;'>"
-        "<span style='font-family:Arial,sans-serif; font-weight:bold;'>◧◨</span> Subgroup field overlap</span><br>"
+        f"<span style='font-family:Arial,sans-serif; font-weight:bold; color:{overlap_color};'>◧◨</span> Subgroup field overlap</span><br>"
         f"<span style='font-size:{overlap_fs}px;'>"
         f"{overlap_summary_text}</span><br>"
         f"<br><span style='font-size:{parameter_mapping_fs}px;'>"
@@ -2217,6 +2237,7 @@ if show_subgroups and generated_subgroups:
                     x=[label_x],
                     y=[label_y],
                     mode="text",
+                    meta="subgroup_abbreviation",
                     text=[f"<b>{short_label}</b>"],
                     textposition="middle center",
                     textfont=dict(
@@ -2244,7 +2265,8 @@ if show_subgroups and generated_subgroups:
             hatch_alpha=0.70,
             hatch_width=1.60,
             outline_alpha=0.75,
-            outline_width=2.20
+            outline_width=overlap_outline_width,
+            outline_color=overlap_color
         )
 
 # Continuous subgroup-distance colorbar when no sample points are plotted.
@@ -2464,6 +2486,7 @@ if has_samples:
                     x=[label_x],
                     y=[label_y],
                     mode="text",
+                    meta="subgroup_abbreviation",
                     text=[f"<b>{short_label}</b>"],
                     textposition="middle center",
                     textfont=dict(size=subgroup_label_size, color="black", family="Arial Black"),
@@ -2487,6 +2510,12 @@ if has_samples:
             showlegend=False
         )
     )
+
+
+# Draw subgroup abbreviations last, above overlap outlines and sample markers.
+label_traces = [t for t in fig.data if t.meta == "subgroup_abbreviation"]
+other_traces = [t for t in fig.data if t.meta != "subgroup_abbreviation"]
+fig.data = tuple(other_traces + label_traces)
 
 
 tickvals = list(X_LABELS.keys())
@@ -2516,7 +2545,7 @@ fig.update_layout(
         tickvals=tickvals,
         ticktext=ticktext,
         tickangle=0,
-        tickfont=dict(size=18, color="black"),
+        tickfont=dict(size=19, color="black"),
         automargin=True,
         showgrid=False,
         zeroline=False,
@@ -2531,7 +2560,7 @@ fig.update_layout(
         range=[0, 100],
         constrain="domain",
         dtick=10,
-        tickfont=dict(size=18, color="black"),
+        tickfont=dict(size=19, color="black"),
         automargin=True,
         showgrid=False,
         zeroline=False,
@@ -2599,6 +2628,7 @@ fig.update_layout(
 
 
 st.plotly_chart(fig, use_container_width=True)
+
 
 # ========================================================
 # Export figure — same dimensions as the displayed figure
