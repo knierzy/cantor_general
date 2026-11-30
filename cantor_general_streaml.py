@@ -651,13 +651,13 @@ def build_dynamic_axis_titles(labels):
 
     x_size = dynamic_axis_font_size(
         x_title,
-        base_size=30,
-        min_size=15
+        base_size=34,
+        min_size=17
     )
     y_size = dynamic_axis_font_size(
         y_title,
-        base_size=30,
-        min_size=15
+        base_size=34,
+        min_size=17
     )
 
     return x_title, y_title, x_size, y_size
