@@ -406,92 +406,25 @@ def subgroup_rectangles_by_ab(sg):
     return rectangles
 
 
+def subgroup_composition_sets(subgroups):
+    return {sg["name"]: set(sg["points"][["A", "B", "C", "D"]].itertuples(index=False, name=None))
+            for sg in subgroups if not sg["points"].empty}
+
+
 def calculate_subgroup_field_overlaps(subgroup_results):
-    """
-    Calculate actual geometric overlap of the visible subgroup fields.
-
-    Pairwise and three-way intersections are evaluated. For every overlapping
-    combination, the shared intersection area is expressed separately as a
-    percentage of EACH participating subgroup field:
-
-        overlap of A = intersection(A,B,...) / area(A) * 100
-
-    Thus asymmetric overlap is preserved. Example:
-        A–B: A 30% | B 60%
-
-    For a three-way overlap:
-        A–B–C: A 20% | B 35% | C 55%
-    """
-    valid = [sg for sg in subgroup_results if not sg["points"].empty]
-
-    rect_maps = {
-        sg["name"]: subgroup_rectangles_by_ab(sg)
-        for sg in valid
-    }
-
-    total_areas = {}
-    for sg in valid:
-        name = sg["name"]
-        total_areas[name] = sum(
-            (x_max - x_min) * (y_max - y_min)
-            for x_min, x_max, y_min, y_max in rect_maps[name].values()
-        )
-
+    """Exact intersections of generated integer compositions, not plot areas."""
+    sets = subgroup_composition_sets(subgroup_results)
     overlaps = []
-
-    # Evaluate pairwise and three-way overlaps.
-    max_order = min(3, len(valid))
-
-    for order in range(2, max_order + 1):
-        for combo in itertools.combinations(valid, order):
-            names = [sg["name"] for sg in combo]
-            maps = [rect_maps[name] for name in names]
-
-            common_abs = set(maps[0].keys())
-            for rect_map in maps[1:]:
-                common_abs &= set(rect_map.keys())
-
-            intersection_area = 0.0
-
-            for ab in common_abs:
-                rects = [rect_map[ab] for rect_map in maps]
-
-                overlap_x = max(
-                    0.0,
-                    min(r[1] for r in rects) - max(r[0] for r in rects)
-                )
-                overlap_y = max(
-                    0.0,
-                    min(r[3] for r in rects) - max(r[2] for r in rects)
-                )
-
-                intersection_area += overlap_x * overlap_y
-
-            if intersection_area <= 0:
+    for order in (2, 3):
+        for names in itertools.combinations(sets, order):
+            shared = set.intersection(*(sets[name] for name in names))
+            if not shared:
                 continue
-
-            percentages = {
-                name: (
-                    intersection_area / total_areas[name] * 100.0
-                    if total_areas[name] > 0 else 0.0
-                )
-                for name in names
-            }
-
-            overlaps.append({
-                "Names": names,
-                "Order": order,
-                "Intersection_area": intersection_area,
-                "Percentages": percentages,
-                # Sorting score: strongest affected participating subgroup.
-                "Max_percent": max(percentages.values()),
-            })
-
-    return sorted(
-        overlaps,
-        key=lambda row: (row["Order"], row["Max_percent"]),
-        reverse=True
-    )
+            percentages = {name: 100.0 * len(shared) / len(sets[name]) for name in names}
+            overlaps.append({"Names": list(names), "Order": order,
+                             "Shared_count": len(shared), "Percentages": percentages,
+                             "Max_percent": max(percentages.values())})
+    return sorted(overlaps, key=lambda row: (row["Order"], row["Max_percent"]), reverse=True)
 
 
 def add_overlap_hatching(
@@ -1444,6 +1377,10 @@ st.header("3. Generate subgroup fields")
 # updating the app code.
 generated_subgroups = []
 
+if len({sg["name"] for sg in subgroup_defs}) != len(subgroup_defs):
+    st.error("Subgroup names must be unique.")
+    st.stop()
+
 for sg in subgroup_defs:
     points = build_subgroup_points(sg["ranges"])
     generated_subgroups.append({
@@ -1862,8 +1799,8 @@ with plot_col2:
     )
 
 
-# Pairwise and three-way geometric overlap of visible subgroup fields.
-# Percentages are reported separately relative to each participating field.
+# Exact pairwise and three-way overlap of generated integer compositions.
+# Percentages use the number of valid compositions in each participating subgroup.
 subgroup_field_overlaps = calculate_subgroup_field_overlaps(generated_subgroups)
 
 # Compact in-figure summary: count distinct subgroups involved in overlap,
@@ -2745,87 +2682,80 @@ except Exception as exc:
 
 
 # ========================================================
-# Export detailed geometric subgroup overlap statistics
+# Export detailed compositional subgroup overlap statistics
 # ========================================================
 st.subheader("Export subgroup overlap statistics")
 st.caption(
-    "The report uses the exact displayed subgroup rectangles (including 0.45 "
-    "coordinate padding and clipping). Areas are in Cantor plot coordinate units squared. "
-    "Pairwise and three-way intersections are listed separately; a three-way "
-    "intersection is already included in each corresponding pairwise intersection."
+    "Overlap is calculated from exact shared integer compositions generated from "
+    "the subgroup ranges, not from plot areas or measured sample frequencies. "
+    "Three-way intersections are included in the corresponding pairwise intersections. "
+    "The analysis uses the same composition domain as the diagram (1 <= A+B <= 99)."
 )
 
-def build_overlap_excel(subgroups, overlap_rows):
-    valid = [sg for sg in subgroups if not sg["points"].empty]
-    maps = {sg["name"]: subgroup_rectangles_by_ab(sg) for sg in valid}
-    areas = {
-        name: sum((r[1]-r[0]) * (r[3]-r[2]) for r in rectangles.values())
-        for name, rectangles in maps.items()
-    }
-    pair_rows = []
-    triple_rows = []
-    slice_rows = []
+
+def build_overlap_excel(subgroups, overlap_rows, labels):
+    sets = subgroup_composition_sets(subgroups)
+    pair_rows, triple_rows, slice_rows = [], [], []
+    pair_shared = set()
+    involved = set()
     for item in overlap_rows:
         names = item["Names"]
-        record = {
-            "Group 1": names[0],
-            "Group 2": names[1],
-            "Group 3": names[2] if len(names) == 3 else "",
-            "Intersection area (plot units²)": item["Intersection_area"],
-            "Group 1 total area": areas[names[0]],
-            "Group 2 total area": areas[names[1]],
-            "Group 1 overlap (%)": item["Percentages"][names[0]],
-            "Group 2 overlap (%)": item["Percentages"][names[1]],
-        }
-        if len(names) == 3:
-            record["Group 3 total area"] = areas[names[2]]
-            record["Group 3 overlap (%)"] = item["Percentages"][names[2]]
-            triple_rows.append(record)
-        else:
+        shared = set.intersection(*(sets[name] for name in names))
+        order = len(names)
+        record = {f"Group {i+1}": name for i, name in enumerate(names)}
+        record["Shared compositions"] = len(shared)
+        for i, name in enumerate(names, 1):
+            record[f"Group {i} total compositions"] = len(sets[name])
+            record[f"Group {i} overlap (%)"] = item["Percentages"][name]
+        if order == 2:
             pair_rows.append(record)
-        common = set.intersection(*(set(maps[name]) for name in names))
-        for ab in sorted(common, reverse=True):
-            rects = [maps[name][ab] for name in names]
-            x0, x1 = max(r[0] for r in rects), min(r[1] for r in rects)
-            y0, y1 = max(r[2] for r in rects), min(r[3] for r in rects)
-            if x1 <= x0 or y1 <= y0:
-                continue
-            slice_rows.append({
-                "Intersection order": len(names),
-                "Groups": " | ".join(names),
-                "AB (%)": ab,
-                "CD (%)": 100 - ab,
-                "X min": x0, "X max": x1,
-                "Y min": y0, "Y max": y1,
-                "Intersection area (plot units²)": (x1-x0)*(y1-y0),
-            })
-    involved = set(name for item in overlap_rows if item["Order"] == 2 for name in item["Names"])
+            pair_shared.update(shared)
+            involved.update(names)
+        else:
+            triple_rows.append(record)
+        by_ab = {}
+        for comp in shared:
+            by_ab.setdefault(comp[0]+comp[1], []).append(comp)
+        for ab, comps in sorted(by_ab.items(), reverse=True):
+            row = {"Intersection order": order, "Groups": " | ".join(names),
+                   f"{labels[0]} + {labels[1]} (%)": ab,
+                   f"{labels[2]} + {labels[3]} (%)": 100-ab,
+                   "Shared compositions": len(comps)}
+            for i, label in enumerate(labels):
+                row[f"{label} min (%)"] = min(c[i] for c in comps)
+                row[f"{label} max (%)"] = max(c[i] for c in comps)
+            slice_rows.append(row)
+    n = len(sets)
+    possible = n*(n-1)//2
     overview = pd.DataFrame([
-        {"Metric": "Valid subgroups", "Value": len(valid)},
-        {"Metric": "Subgroups involved in overlaps", "Value": len(involved)},
-        {"Metric": "Overlapping pairs", "Value": len(pair_rows)},
-        {"Metric": "Overlapping triples", "Value": len(triple_rows)},
-        {"Metric": "Possible subgroup pairs", "Value": len(valid)*(len(valid)-1)//2},
-        {"Metric": "Percentage of possible pairs overlapping (%)",
-         "Value": 100*len(pair_rows)/(len(valid)*(len(valid)-1)//2)
-         if len(valid)>1 else 0},
-        {"Metric": "Sum of pairwise intersection areas (not union)",
-         "Value": sum(r["Intersection area (plot units²)"] for r in pair_rows)},
-    ])
+        ("Valid subgroups", n),
+        ("Subgroups involved in overlaps", len(involved)),
+        ("Overlapping pairs", len(pair_rows)),
+        ("Overlapping triples", len(triple_rows)),
+        ("Possible subgroup pairs", possible),
+        ("Percentage of possible pairs overlapping (%)", 100*len(pair_rows)/possible if possible else 0),
+        ("Unique compositions shared by at least two subgroups", len(pair_shared)),
+    ], columns=["Metric", "Value"])
     groups = pd.DataFrame([
-        {"Subgroup": name, "Field area (plot units²)": area,
-         "AB slices": len(maps[name]),
+        {"Subgroup": name, "Valid integer compositions": len(comps),
+         "AB slices": len({c[0]+c[1] for c in comps}),
          "Overlapping other subgroups": sum(name in item["Names"] for item in overlap_rows if item["Order"] == 2)}
-        for name, area in areas.items()
-    ])
+        for name, comps in sets.items()
+    ], columns=["Subgroup", "Valid integer compositions", "AB slices", "Overlapping other subgroups"])
+    def overlap_columns(order):
+        return ([f"Group {i}" for i in range(1, order+1)] + ["Shared compositions"] +
+                [col for i in range(1, order+1) for col in (f"Group {i} total compositions", f"Group {i} overlap (%)")])
+    slice_columns = ["Intersection order", "Groups", f"{labels[0]} + {labels[1]} (%)",
+                     f"{labels[2]} + {labels[3]} (%)", "Shared compositions"] + [
+                         f"{label} {bound} (%)" for label in labels for bound in ("min", "max")]
     output = BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         for sheet, frame in [
             ("Overview", overview),
-            ("Subgroup areas", groups),
-            ("Pairwise overlaps", pd.DataFrame(pair_rows)),
-            ("Three-way overlaps", pd.DataFrame(triple_rows)),
-            ("Overlaps by AB slice", pd.DataFrame(slice_rows)),
+            ("Subgroup compositions", groups),
+            ("Pairwise overlaps", pd.DataFrame(pair_rows, columns=overlap_columns(2))),
+            ("Three-way overlaps", pd.DataFrame(triple_rows, columns=overlap_columns(3))),
+            ("Overlaps by AB slice", pd.DataFrame(slice_rows, columns=slice_columns)),
         ]:
             frame.to_excel(writer, sheet_name=sheet, index=False)
             ws = writer.sheets[sheet]
@@ -2844,7 +2774,7 @@ def build_overlap_excel(subgroups, overlap_rows):
     return output.getvalue()
 
 try:
-    overlap_xlsx = build_overlap_excel(generated_subgroups, subgroup_field_overlaps)
+    overlap_xlsx = build_overlap_excel(generated_subgroups, subgroup_field_overlaps, labels)
     st.download_button(
         "Download overlap statistics (Excel)",
         data=overlap_xlsx,
