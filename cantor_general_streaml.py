@@ -412,18 +412,27 @@ def subgroup_composition_sets(subgroups):
 
 
 def calculate_subgroup_field_overlaps(subgroup_results):
-    """Exact intersections of generated integer compositions, not plot areas."""
+    """All nonempty intersections of two or more generated composition sets."""
     sets = subgroup_composition_sets(subgroup_results)
     overlaps = []
-    for order in (2, 3):
-        for names in itertools.combinations(sets, order):
-            shared = set.intersection(*(sets[name] for name in names))
-            if not shared:
-                continue
-            percentages = {name: 100.0 * len(shared) / len(sets[name]) for name in names}
-            overlaps.append({"Names": list(names), "Order": order,
-                             "Shared_count": len(shared), "Percentages": percentages,
-                             "Max_percent": max(percentages.values())})
+    names = list(sets)
+
+    def extend(prefix, shared, start):
+        for i in range(start, len(names)):
+            name = names[i]
+            common = sets[name] if shared is None else shared & sets[name]
+            if not common:
+                continue  # No superset of an empty intersection can overlap.
+            members = prefix + [name]
+            order = len(members)
+            if order >= 2:
+                percentages = {n: 100.0 * len(common) / len(sets[n]) for n in members}
+                overlaps.append({"Names": members, "Order": order,
+                                 "Shared_count": len(common), "Percentages": percentages,
+                                 "Max_percent": max(percentages.values())})
+            extend(members, common, i + 1)
+
+    extend([], None, 0)
     return sorted(overlaps, key=lambda row: (row["Order"], row["Max_percent"]), reverse=True)
 
 
@@ -1799,14 +1808,13 @@ with plot_col2:
     )
 
 
-# Exact pairwise and three-way overlap of generated integer compositions.
+# Exact pairwise and higher-order overlap of generated integer compositions.
 # Percentages use the number of valid compositions in each participating subgroup.
 subgroup_field_overlaps = calculate_subgroup_field_overlaps(generated_subgroups)
 
 # Compact in-figure summary: count distinct subgroups involved in overlap,
-# and number of overlapping pairs. Three-way intersections are not additional pairs.
+# and number of overlapping pairs. Higher-order intersections are not additional pairs.
 overlap_pairs = [o for o in subgroup_field_overlaps if o["Order"] == 2]
-overlap_triples = [o for o in subgroup_field_overlaps if o["Order"] == 3]
 overlapping_names = set(name for o in overlap_pairs for name in o["Names"])
 overlap_summary_text = (
     f"{len(overlapping_names)} overlapping subgroups "
@@ -2688,14 +2696,14 @@ st.subheader("Export subgroup overlap statistics")
 st.caption(
     "Overlap is calculated from exact shared integer compositions generated from "
     "the subgroup ranges, not from plot areas or measured sample frequencies. "
-    "Three-way intersections are included in the corresponding pairwise intersections. "
+    "Higher-order intersections are inclusive: their shared compositions also count in the corresponding lower-order intersections. "
     "The analysis uses the same composition domain as the diagram (1 <= A+B <= 99)."
 )
 
 
 def build_overlap_excel(subgroups, overlap_rows, labels):
     sets = subgroup_composition_sets(subgroups)
-    pair_rows, triple_rows, slice_rows = [], [], []
+    pair_rows, multi_rows, slice_rows = [], [], []
     pair_shared = set()
     involved = set()
     for item in overlap_rows:
@@ -2712,7 +2720,7 @@ def build_overlap_excel(subgroups, overlap_rows, labels):
             pair_shared.update(shared)
             involved.update(names)
         else:
-            triple_rows.append(record)
+            multi_rows.append({"Intersection order": order, **record})
         by_ab = {}
         for comp in shared:
             by_ab.setdefault(comp[0]+comp[1], []).append(comp)
@@ -2727,11 +2735,18 @@ def build_overlap_excel(subgroups, overlap_rows, labels):
             slice_rows.append(row)
     n = len(sets)
     possible = n*(n-1)//2
+    max_order = max((item["Order"] for item in overlap_rows), default=0)
+    order_counts = {}
+    for item in overlap_rows:
+        order_counts[item["Order"]] = order_counts.get(item["Order"], 0) + 1
     overview = pd.DataFrame([
         ("Valid subgroups", n),
         ("Subgroups involved in overlaps", len(involved)),
         ("Overlapping pairs", len(pair_rows)),
-        ("Overlapping triples", len(triple_rows)),
+        ("Higher-order intersections (3+)", len(multi_rows)),
+        ("Maximum intersection order", max_order),
+        *[(f"Overlapping {k}-way combinations", order_counts.get(k, 0))
+          for k in range(3, max_order + 1)],
         ("Possible subgroup pairs", possible),
         ("Percentage of possible pairs overlapping (%)", 100*len(pair_rows)/possible if possible else 0),
         ("Unique compositions shared by at least two subgroups", len(pair_shared)),
@@ -2754,7 +2769,7 @@ def build_overlap_excel(subgroups, overlap_rows, labels):
             ("Overview", overview),
             ("Subgroup compositions", groups),
             ("Pairwise overlaps", pd.DataFrame(pair_rows, columns=overlap_columns(2))),
-            ("Three-way overlaps", pd.DataFrame(triple_rows, columns=overlap_columns(3))),
+            ("Multi-way overlaps", pd.DataFrame(multi_rows, columns=["Intersection order"] + overlap_columns(max(3, max_order)))),
             ("Overlaps by AB slice", pd.DataFrame(slice_rows, columns=slice_columns)),
         ]:
             frame.to_excel(writer, sheet_name=sheet, index=False)
