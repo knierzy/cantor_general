@@ -1558,6 +1558,9 @@ with pc4:
         )
     )
 
+show_locality_labels = st.checkbox("Show locality / sample labels", value=False, disabled=df is None or df.empty)
+locality_label_size = st.slider("Locality label font size", 8, 40, 14, 1, disabled=not show_locality_labels or df is None or df.empty)
+
 subgroup_transparency = st.slider(
     "Subgroup transparency (%)",
     min_value=0,
@@ -1657,8 +1660,8 @@ metric_options = ["Mahalanobis", "Aitchison", "Log-Euclidean"]
 distance_metric = st.selectbox(
     "Multivariate distance metric",
     metric_options,
-    index=1,
-    key="distance_metric_unified_v37",
+    index=0 if df is not None and not df.empty else 1,
+    key="distance_metric_samples_v38" if df is not None and not df.empty else "distance_metric_subgroups_v38",
     help=(
         "Choose Mahalanobis, Aitchison or Log-Euclidean distance. "
         "The selected metric is used for subgroup comparisons "
@@ -1754,10 +1757,10 @@ if has_samples:
     df["Subgroup"] = df["Nearest_Subfield"]
     summary_df = classification_summary(df, generated_subgroups)
 
-    if "Locality" in df.columns and len(df) > 0:
+    if "Locality" in df.columns and len(df) == 1:
         first_locality = str(df["Locality"].iloc[0])
     else:
-        first_locality = "not specified"
+        first_locality = None
 else:
     (
         reference_subgroup,
@@ -1892,7 +1895,7 @@ if has_samples:
 
     title_line_px = title_fs * 1.35
     method_line_px = method_fs * 1.45
-    locality_line_px = locality_fs * 1.35
+    locality_line_px = locality_fs * 1.35 if first_locality is not None else 0
 
     # Each subgroup row must accommodate the large coloured square as well as
     # the group/count text. A little extra spacing prevents glyphs touching.
@@ -1935,11 +1938,12 @@ if has_samples:
 
     width_entries = [
         (classification_distance_title, title_fs, True),
-        (f"Locality: {first_locality}", locality_fs, False),
         ("◧◨ Subgroup field overlap", overlap_header_fs, True),
         (overlap_summary_text, overlap_fs, False),
         (parameter_mapping_plain, parameter_mapping_fs, False),
     ]
+    if first_locality is not None:
+        width_entries.append((f"Locality: {first_locality}", locality_fs, False))
     if distance_metric == "Mahalanobis":
         width_entries.append(("Mahalanobis distance (diagonal covariance)", title_fs, True))
     for _, row in summary_df.iterrows():
@@ -1970,7 +1974,7 @@ if has_samples:
 
     stats_legend_text = (
         f"{classification_heading_html}<br>"
-        f"<span style='font-size:{locality_fs}px;'>Locality: {first_locality}</span><br><br>"
+        + (f"<span style='font-size:{locality_fs}px;'>Locality: {escape(first_locality)}</span><br><br>" if first_locality is not None else "<br>")
     )
 
     for idx, row in summary_df.iterrows():
@@ -2359,7 +2363,7 @@ if has_samples:
                 line=dict(width=0),
                 colorbar=dict(
                     title=dict(
-                        text=classification_distance_title,
+                        text=f"{classification_distance_title} to assigned subgroup centroid",
                         side="right",
                         font=dict(size=13, color="black")
                     ),
@@ -2461,6 +2465,18 @@ if has_samples:
 label_traces = [t for t in fig.data if t.meta == "subgroup_abbreviation"]
 other_traces = [t for t in fig.data if t.meta != "subgroup_abbreviation"]
 fig.data = tuple(other_traces + label_traces)
+
+# Transparent markers provide a pixel-based offset from the visible sample halo.
+if has_samples and show_locality_labels:
+    fig.add_trace(go.Scatter(
+        x=df["x"], y=df["y"], mode="markers+text",
+        marker=dict(size=outer_black_size + 6, color="rgba(0,0,0,0)"),
+        text=[escape(str(v)) for v in df["Locality"]],
+        textposition="top center",
+        textfont=dict(size=locality_label_size, color="black", family="Arial"),
+        hoverinfo="skip", showlegend=False,
+        meta="sample_locality_label"
+    ))
 
 
 tickvals = list(X_LABELS.keys())
@@ -2607,7 +2623,7 @@ else:
  button('Download PNG with inset', () => Plotly.downloadImage(gd,{format:'png',filename:'cantor_grid_inset',width:opt.exportWidth,height:opt.exportHeight,scale:2}));
  function intersects(t,r) {
    if (!t.x || !t.y || !t.x.length || !t.y.length) return false;
-   if ((t.marker && t.marker.showscale) || t.showscale) return false;
+   // Colorbar-only traces have no finite coordinates; sample halos must be copied.
    const xs=Array.from(t.x).filter(Number.isFinite), ys=Array.from(t.y).filter(Number.isFinite);
    return xs.length && ys.length && Math.max(...xs)>=r.x0 && Math.min(...xs)<=r.x1 && Math.max(...ys)>=r.y0 && Math.min(...ys)<=r.y1;
  }
