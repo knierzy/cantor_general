@@ -1560,6 +1560,7 @@ with pc4:
 
 show_locality_labels = st.checkbox("Show locality / sample labels", value=False, disabled=df is None or df.empty)
 locality_label_size = st.slider("Locality label font size", 8, 40, 14, 1, disabled=not show_locality_labels or df is None or df.empty)
+locality_arrow_length = st.slider("Locality arrow length (px)", 15, 150, 45, 5, disabled=not show_locality_labels or df is None or df.empty)
 
 subgroup_transparency = st.slider(
     "Subgroup transparency (%)",
@@ -2336,7 +2337,8 @@ if has_samples:
     # 1) Black outer frame
     fig.add_trace(
         go.Scatter(
-            x=df["x"], y=df["y"],
+            x=df["x"].tolist(), y=df["y"].tolist(),
+            meta="observation_marker",
             mode="markers",
             marker=dict(
                 size=outer_black_size,
@@ -2351,11 +2353,13 @@ if has_samples:
     # 2) Outer ring: selected multivariate classification distance
     fig.add_trace(
         go.Scatter(
-            x=df["x"], y=df["y"],
+            x=df["x"].tolist(), y=df["y"].tolist(),
+            meta="observation_marker",
             mode="markers",
             marker=dict(
                 size=color_ring_size,
-                color=sample_distances,
+                color=list(sample_distances),
+                showscale=True,
                 colorscale=sample_distance_colorscale,
                 cmin=0.0,
                 cmax=max_sample_distance,
@@ -2379,7 +2383,8 @@ if has_samples:
     # 3) Inner core: color of nearest subgroup by selected classification distance
     fig.add_trace(
         go.Scatter(
-            x=df["x"], y=df["y"],
+            x=df["x"].tolist(), y=df["y"].tolist(),
+            meta="observation_marker",
             mode="markers",
             marker=dict(
                 size=inner_core_size,
@@ -2387,7 +2392,7 @@ if has_samples:
                 line=dict(color="black", width=1),
                 opacity=1
             ),
-            text=hover_text,
+            text=list(hover_text),
             hovertemplate="%{text}<extra></extra>",
             name="Uploaded samples",
             showlegend=False
@@ -2448,7 +2453,8 @@ if has_samples:
     # 4) Small black centre point
     fig.add_trace(
         go.Scatter(
-            x=df["x"], y=df["y"],
+            x=df["x"].tolist(), y=df["y"].tolist(),
+            meta="observation_marker",
             mode="markers",
             marker=dict(
                 size=center_dot_size,
@@ -2466,17 +2472,36 @@ label_traces = [t for t in fig.data if t.meta == "subgroup_abbreviation"]
 other_traces = [t for t in fig.data if t.meta != "subgroup_abbreviation"]
 fig.data = tuple(other_traces + label_traces)
 
-# Transparent markers provide a pixel-based offset from the visible sample halo.
+# Offset labels with arrows; choose candidate positions in display pixels.
+sample_annotations = []
 if has_samples and show_locality_labels:
-    fig.add_trace(go.Scatter(
-        x=df["x"], y=df["y"], mode="markers+text",
-        marker=dict(size=outer_black_size + 6, color="rgba(0,0,0,0)"),
-        text=[escape(str(v)) for v in df["Locality"]],
-        textposition="top center",
-        textfont=dict(size=locality_label_size, color="black", family="Arial"),
-        hoverinfo="skip", showlegend=False,
-        meta="sample_locality_label"
-    ))
+    placed = []
+    points = [(float(row.x), float(row.y), str(row.Locality))
+              for row in df.itertuples() if pd.notna(row.x) and pd.notna(row.y)]
+    sx, sy = (PLOT_WIDTH - 100) / 5100, (PLOT_HEIGHT - 100) / 100
+    pixels = [(x*sx, (100-y)*sy) for x,y,_ in points]
+    for i, (x, y, label) in enumerate(points):
+        px, py = pixels[i]
+        w, h = max(20, len(label)*locality_label_size*0.57), locality_label_size*1.35
+        candidates = []
+        for scale in (1, 1.5, 2):
+            for dx, dy in ((1,-1),(-1,-1),(1,1),(-1,1),(0,-1),(0,1),(1,0),(-1,0)):
+                ax, ay = dx*locality_arrow_length*scale, dy*locality_arrow_length*scale
+                cx = px+ax+(w/2 if dx>0 else -w/2 if dx<0 else 0)
+                cy = py+ay
+                box = (cx-w/2, cy-h/2, cx+w/2, cy+h/2)
+                overlap = sum(max(0,min(box[2],q[2])-max(box[0],q[0]))*max(0,min(box[3],q[3])-max(box[1],q[1])) for q in placed)
+                covered = sum(box[0]-8<=u<=box[2]+8 and box[1]-8<=v<=box[3]+8 for u,v in pixels)
+                outside = max(0,-box[0])+max(0,-box[1])+max(0,box[2]-5100*sx)+max(0,box[3]-100*sy)
+                candidates.append((overlap+covered*10000+outside*100+scale, ax,ay,dx,box))
+        _, ax, ay, dx, box = min(candidates, key=lambda v:v[0])
+        placed.append(box)
+        sample_annotations.append(dict(x=x,y=y,xref="x",yref="y",ax=ax,ay=ay,
+            axref="pixel",ayref="pixel",text=escape(label),showarrow=True,
+            arrowhead=2,arrowsize=0.8,arrowwidth=1,arrowcolor="black",
+            standoff=outer_black_size/2+2,xanchor="left" if dx>0 else "right" if dx<0 else "center",
+            font=dict(size=locality_label_size,color="black",family="Arial"),
+            bgcolor="rgba(255,255,255,0.75)",borderpad=2))
 
 
 tickvals = list(X_LABELS.keys())
@@ -2565,7 +2590,7 @@ fig.add_shape(
 # Unlike a separately positioned shape, the border follows the text when
 # Streamlit resizes the chart to the available browser width.
 fig.update_layout(
-    annotations=[
+    annotations=sample_annotations + [
         dict(
             x=legend_x0,
             y=legend_y1,
@@ -2610,6 +2635,7 @@ else:
  const opt = __OPTIONS__;
  const baseShapes = JSON.parse(JSON.stringify(gd.layout.shapes || []));
  const baseData = gd.data.slice();
+ const baseAnnotations = JSON.parse(JSON.stringify(gd.layout.annotations || []));
  const baseCount = baseData.length;
  const xr = gd.layout.xaxis.range.slice(), yr = gd.layout.yaxis.range.slice();
  let busy = false;
@@ -2634,7 +2660,7 @@ else:
    try {
      if(gd.data.length>baseCount) await Plotly.deleteTraces(gd,Array.from({length:gd.data.length-baseCount},(_,i)=>baseCount+i));
      current=r;
-     if(!r){await Plotly.relayout(gd,{shapes:baseShapes,xaxis2:null,yaxis2:null,dragmode:'drawrect'});return;}
+     if(!r){await Plotly.relayout(gd,{shapes:baseShapes,annotations:baseAnnotations,xaxis2:null,yaxis2:null,dragmode:'drawrect'});return;}
      const left=Math.min(0.94-opt.width,Math.max(0.30,opt.legendRight+0.035));
      const right=left+opt.width, top=0.94, bottom=top-opt.height;
      const shapes=baseShapes.slice();
@@ -2649,9 +2675,10 @@ else:
      }
      const tx=gd.layout.xaxis.tickvals || [], tt=gd.layout.xaxis.ticktext || [];
      const ticks=tx.map((v,i)=>[v,tt[i]]).filter(v=>v[0]>=r.x0&&v[0]<=r.x1);
-     await Plotly.relayout(gd,{shapes,xaxis2:{domain:[left,right],range:[r.x0,r.x1],anchor:'y2',fixedrange:true,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'#333',tickvals:ticks.map(v=>v[0]),ticktext:ticks.map(v=>v[1]),tickfont:{size:11},ticks:'outside'},yaxis2:{domain:[bottom,top],range:[r.y0,r.y1],anchor:'x2',fixedrange:true,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'#333',tickfont:{size:11},ticks:'outside'},dragmode:'drawrect'});
+     const annotations=baseAnnotations.concat(baseAnnotations.filter(a=>a.showarrow && a.xref==='x' && a.yref==='y' && a.x>=r.x0 && a.x<=r.x1 && a.y>=r.y0 && a.y<=r.y1).map(a=>({...a,xref:'x2',yref:'y2',ax: a.x>(r.x0+r.x1)/2 ? -Math.abs(a.ax||30) : Math.abs(a.ax||30),ay:a.y>(r.y0+r.y1)/2 ? Math.abs(a.ay||30) : -Math.abs(a.ay||30),xanchor:a.x>(r.x0+r.x1)/2?'right':'left'})));
+     await Plotly.relayout(gd,{shapes,annotations,xaxis2:{domain:[left,right],range:[r.x0,r.x1],anchor:'y2',fixedrange:true,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'#333',tickvals:ticks.map(v=>v[0]),ticktext:ticks.map(v=>v[1]),tickfont:{size:11},ticks:'outside'},yaxis2:{domain:[bottom,top],range:[r.y0,r.y1],anchor:'x2',fixedrange:true,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'#333',tickfont:{size:11},ticks:'outside'},dragmode:'drawrect'});
      const copies=[{type:'scatter',mode:'none',x:[r.x0,r.x1,r.x1,r.x0,r.x0],y:[r.y0,r.y0,r.y1,r.y1,r.y0],fill:'toself',fillcolor:'white',hoverinfo:'skip',showlegend:false,xaxis:'x2',yaxis:'y2'}];
-     for(const t of baseData){if(!intersects(t,r))continue;const c={...t,xaxis:'x2',yaxis:'y2',showlegend:false};delete c.uid; if(c.marker)c.marker={...c.marker,showscale:false}; copies.push(c);}
+     for(const t of baseData){if(t.meta!=="observation_marker" && !intersects(t,r))continue;const c={...t,xaxis:'x2',yaxis:'y2',showlegend:false};delete c.uid; if(c.marker)c.marker={...c.marker,showscale:false}; copies.push(c);}
      await Plotly.addTraces(gd,copies);
    } finally {busy=false;}
  }
