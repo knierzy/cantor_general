@@ -2498,7 +2498,7 @@ if has_samples and show_locality_labels:
         placed.append(box)
         sample_annotations.append(dict(x=x,y=y,xref="x",yref="y",ax=ax,ay=ay,
             axref="pixel",ayref="pixel",text=escape(label),showarrow=True,
-            arrowhead=2,arrowsize=0.8,arrowwidth=1,arrowcolor="black",
+            arrowhead=2,arrowsize=1.6,arrowwidth=1,arrowcolor="black",
             standoff=outer_black_size/2+2,xanchor="left" if dx>0 else "right" if dx<0 else "center",
             font=dict(size=locality_label_size,color="black",family="Arial"),
             bgcolor="rgba(255,255,255,0.75)",borderpad=2))
