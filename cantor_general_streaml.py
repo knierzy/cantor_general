@@ -2646,7 +2646,7 @@ else:
  function button(label, fn) { const b=document.createElement('button'); b.textContent=label; b.onclick=fn; bar.appendChild(b); }
  button('Draw rectangle', () => Plotly.relayout(gd,{dragmode:'drawrect'}));
  button('Reset inset', () => render(null));
- button('Download PNG with inset', () => Plotly.downloadImage(gd,{format:'png',filename:'cantor_grid_inset',width:opt.exportWidth,height:opt.exportHeight,scale:2}));
+ button('Download PNG with inset', () => Plotly.downloadImage(gd,{format:'png',filename:'cantor_grid_inset',width:gd._fullLayout.width,height:gd._fullLayout.height,scale:2}));
  function intersects(t,r) {
    if (!t.x || !t.y || !t.x.length || !t.y.length) return false;
    // Colorbar-only traces have no finite coordinates; sample halos must be copied.
@@ -2655,6 +2655,52 @@ else:
  }
  function paperX(x){return (x-xr[0])/(xr[1]-xr[0]);}
  function paperY(y){return (y-yr[0])/(yr[1]-yr[0]);}
+ // Recalculate labels in actual display pixels whenever an inset is drawn.
+ const canvas=document.createElement('canvas'), ctx=canvas.getContext('2d');
+ function positionLabels(r,left,right,bottom,top){
+   const sz=gd._fullLayout._size, W=sz.w,H=sz.h;
+   const inset=[left*W,(1-top)*H,right*W,(1-bottom)*H];
+   const fixed=baseAnnotations.filter(a=>!(a.showarrow&&a.xref==='x'&&a.yref==='y'));
+   const samples=baseAnnotations.filter(a=>a.showarrow&&a.xref==='x'&&a.yref==='y');
+   const legend=gd.querySelector('.annotation[data-index="'+(baseAnnotations.length-1)+'"]');
+   const plotRect=gd.getBoundingClientRect();
+   const blocked=[inset.map((v,i)=>v+(i<2?-8:8))];
+   if(legend){const q=legend.getBoundingClientRect();blocked.push([q.left-plotRect.left-sz.l-5,q.top-plotRect.top-sz.t-5,q.right-plotRect.left-sz.l+5,q.bottom-plotRect.top-sz.t+5]);}
+   const inside=a=>a.x>=r.x0&&a.x<=r.x1&&a.y>=r.y0&&a.y<=r.y1;
+   const main=a=>[paperX(a.x)*W,(1-paperY(a.y))*H];
+   const zoom=a=>[inset[0]+(a.x-r.x0)/(r.x1-r.x0)*(inset[2]-inset[0]),inset[3]-(a.y-r.y0)/(r.y1-r.y0)*(inset[3]-inset[1])];
+   const area=(a,b)=>Math.max(0,Math.min(a[2],b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[3],b[3])-Math.max(a[1],b[1]));
+   function crosses(p,q,b){let lo=0,hi=1;for(let i=0;i<2;i++){let d=q[i]-p[i];if(Math.abs(d)<1e-9){if(p[i]<b[i]||p[i]>b[i+2])return false;}else{let u=(b[i]-p[i])/d,v=(b[i+2]-p[i])/d;lo=Math.max(lo,Math.min(u,v));hi=Math.min(hi,Math.max(u,v));if(lo>hi)return false;}}return true;}
+   function arrange(items,project,bounds,obstacles,axis){
+     const pts=items.map(project), placed=[], arrows=[], out=[];
+     const order=items.map((a,i)=>i).sort((i,j)=>String(items[j].text).length-String(items[i].text).length);
+     for(const i of order){const a=items[i],p=pts[i];
+       if(obstacles.some(b=>p[0]>=b[0]&&p[0]<=b[2]&&p[1]>=b[1]&&p[1]<=b[3]))continue;
+       const fs=a.font?.size||14;ctx.font=fs+'px Arial';
+       const el=document.createElement('textarea');el.innerHTML=a.text;
+       const w=ctx.measureText(el.value).width+12,h=fs*1.5+8;
+       const length=Math.max(15,Math.abs(a.ax||a.ay||30));let best=null;
+       for(const scale of [0.65,1,1.35,1.8,2.4,3.2,4.5])for(let k=0;k<16;k++){
+         const angle=k*Math.PI/8,dx=Math.cos(angle),dy=Math.sin(angle);
+         const ax=dx*length*scale,ay=dy*length*scale;
+         const anchor=dx>0.25?'left':dx<-.25?'right':'center';
+         const cx=p[0]+ax+(anchor==='left'?w/2:anchor==='right'?-w/2:0),cy=p[1]+ay;
+         const b=[cx-w/2,cy-h/2,cx+w/2,cy+h/2],q=[p[0]+ax,p[1]+ay];
+         if(b[0]<bounds[0]+3||b[1]<bounds[1]+3||b[2]>bounds[2]-3||b[3]>bounds[3]-3)continue;
+         if(obstacles.some(o=>area(b,o)>0||crosses(p,q,o)))continue;
+         let score=scale*10+Math.abs(scale-1)*15;
+         for(const o of placed)score+=area(b,o)*100+(crosses(p,q,o)?5000:0);
+         for(const v of pts)if(v!==p&&v[0]>=b[0]-7&&v[0]<=b[2]+7&&v[1]>=b[1]-7&&v[1]<=b[3]+7)score+=100000;
+         for(const line of arrows)if(crosses(line[0],line[1],b))score+=5000;
+         if(!best||score<best.score)best={score,b,q,ax,ay,anchor};
+       }
+       // If no safe location exists, keep the marker visible and omit its label.
+       if(!best)continue;
+       placed.push(best.b);arrows.push([p,best.q]);out.push({...a,xref:axis==='main'?'x':'x2',yref:axis==='main'?'y':'y2',ax:best.ax,ay:best.ay,xanchor:best.anchor,yanchor:'middle'});
+     }return out;
+   }
+   return fixed.concat(arrange(samples,main,[0,0,W,H],blocked,'main'),arrange(samples.filter(inside),zoom,inset,[],'zoom'));
+ }
  async function render(r) {
    if(busy) return; busy=true;
    try {
@@ -2675,7 +2721,7 @@ else:
      }
      const tx=gd.layout.xaxis.tickvals || [], tt=gd.layout.xaxis.ticktext || [];
      const ticks=tx.map((v,i)=>[v,tt[i]]).filter(v=>v[0]>=r.x0&&v[0]<=r.x1);
-     const annotations=baseAnnotations.concat(baseAnnotations.filter(a=>a.showarrow && a.xref==='x' && a.yref==='y' && a.x>=r.x0 && a.x<=r.x1 && a.y>=r.y0 && a.y<=r.y1).map(a=>({...a,xref:'x2',yref:'y2',ax: a.x>(r.x0+r.x1)/2 ? -Math.abs(a.ax||30) : Math.abs(a.ax||30),ay:a.y>(r.y0+r.y1)/2 ? Math.abs(a.ay||30) : -Math.abs(a.ay||30),xanchor:a.x>(r.x0+r.x1)/2?'right':'left'})));
+     const annotations=positionLabels(r,left,right,bottom,top);
      await Plotly.relayout(gd,{shapes,annotations,xaxis2:{domain:[left,right],range:[r.x0,r.x1],anchor:'y2',fixedrange:true,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'#333',tickvals:ticks.map(v=>v[0]),ticktext:ticks.map(v=>v[1]),tickfont:{size:11},ticks:'outside'},yaxis2:{domain:[bottom,top],range:[r.y0,r.y1],anchor:'x2',fixedrange:true,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'#333',tickfont:{size:11},ticks:'outside'},dragmode:'drawrect'});
      const copies=[{type:'scatter',mode:'none',x:[r.x0,r.x1,r.x1,r.x0,r.x0],y:[r.y0,r.y0,r.y1,r.y1,r.y0],fill:'toself',fillcolor:'white',hoverinfo:'skip',showlegend:false,xaxis:'x2',yaxis:'y2'}];
      for(const t of baseData){if(t.meta!=="observation_marker" && !intersects(t,r))continue;const c={...t,xaxis:'x2',yaxis:'y2',showlegend:false};delete c.uid; if(c.marker)c.marker={...c.marker,showscale:false}; copies.push(c);}
