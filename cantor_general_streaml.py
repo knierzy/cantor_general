@@ -1695,6 +1695,8 @@ distance_title = (
     else "Log-Euclidean distance"
 )
 
+colorbar_distance_title = f"{distance_metric} distance"
+
 # Reference subgroup for the selected distance metric.
 available_reference_groups = [
     sg["name"] for sg in generated_subgroups if not sg["points"].empty
@@ -1920,6 +1922,7 @@ if has_samples:
     legend_height_px = (
         padding_top_px
         + title_line_px
+        + method_line_px
         + gap_after_methods_px
         + locality_line_px
         + gap_before_groups_px
@@ -1938,15 +1941,14 @@ if has_samples:
     legend_y0 = max(0.02, legend_y1 - legend_height)
 
     width_entries = [
-        (classification_distance_title, title_fs, True),
+        ("Subgroup classification", title_fs, True),
+        (classification_distance_title, method_fs, False),
         ("◧◨ Subgroup field overlap", overlap_header_fs, True),
         (overlap_summary_text, overlap_fs, False),
         (parameter_mapping_plain, parameter_mapping_fs, False),
     ]
     if first_locality is not None:
         width_entries.append((f"Locality: {first_locality}", locality_fs, False))
-    if distance_metric == "Mahalanobis":
-        width_entries.append(("Mahalanobis distance (diagonal covariance)", title_fs, True))
     for _, row in summary_df.iterrows():
         # Include the colored square, group label and point count on one line.
         width_entries.append((
@@ -1958,20 +1960,11 @@ if has_samples:
         width_entries, PLOT_WIDTH, legend_scale
     ))
 
-    # In-plot classification box: same compact layout as the distance-only view.
-    # The selected metric is the heading; locality follows directly below.
-    # For Mahalanobis, keep the main title large but render the explanatory
-    # parenthetical smaller so it stays comfortably inside the statistics box.
-    if distance_metric == "Mahalanobis":
-        covariance_fs = max(10, int(title_fs * 0.58))
-        classification_heading_html = (
-            f"<span style='font-size:{title_fs}px; font-weight:bold;'>Mahalanobis distance</span> "
-            f"<span style='font-size:{covariance_fs}px; font-weight:normal;'>(diagonal covariance)</span>"
-        )
-    else:
-        classification_heading_html = (
-            f"<span style='font-size:{title_fs}px; font-weight:bold;'>{classification_distance_title}</span>"
-        )
+    # Separate the classification heading from the selected distance metric.
+    classification_heading_html = (
+        f"<span style='font-size:{title_fs}px; font-weight:bold;'>Subgroup classification</span><br>"
+        f"<span style='font-size:{method_fs}px;'>{classification_distance_title}</span>"
+    )
 
     stats_legend_text = (
         f"{classification_heading_html}<br>"
@@ -2021,7 +2014,7 @@ else:
     legend_height_px = (
         padding_top_px
         + title_fs * 1.35
-        + 2 * reference_fs * 1.35
+        + 3 * reference_fs * 1.35
         + gap_before_groups_px
         + n_subgroups * subgroup_line_px
         + overlap_block_px
@@ -2038,7 +2031,8 @@ else:
         "automatic: largest mean distance" if reference_is_automatic else "user selected"
     )
     width_entries = [
-        (distance_title, title_fs, True),
+        ("Subgroup distances", title_fs, True),
+        (distance_title, reference_fs, False),
         (f"Reference: {ref_text_for_width}", reference_fs, False),
         (f"({ref_note_for_width})", reference_fs, False),
         ("◧◨ Subgroup field overlap", overlap_header_fs, True),
@@ -2063,7 +2057,8 @@ else:
         else "user selected"
     )
     stats_legend_text = (
-        f"<span style='font-size:{title_fs}px; font-weight:bold;'>{distance_title}</span><br>"
+        f"<span style='font-size:{title_fs}px; font-weight:bold;'>Subgroup distances</span><br>"
+        f"<span style='font-size:{reference_fs}px;'>{distance_title}</span><br>"
         f"<span style='font-size:{reference_fs}px; font-style:italic;'>"
         f"Reference: {ref_text}<br>({reference_note})</span><br><br>"
     )
@@ -2244,7 +2239,7 @@ if (not has_samples) and reference_subgroup is not None and subgroup_reference_d
                     yanchor="middle",
                     x=1.035,
                     xanchor="left",
-                    tickfont=dict(size=12)
+                    tickfont=dict(size=17)
                 )
             ),
             hoverinfo="skip",
@@ -2260,10 +2255,10 @@ if (not has_samples) and reference_subgroup is not None and subgroup_reference_d
         y=0.5,
         xref="paper",
         yref="paper",
-        text=f"{distance_title} from {reference_subgroup}",
+        text=colorbar_distance_title,
         textangle=-90,
         showarrow=False,
-        font=dict(size=14, color="black"),
+        font=dict(size=21, color="black"),
         xanchor="center",
         yanchor="middle",
         align="center"
@@ -2367,11 +2362,11 @@ if has_samples:
                 line=dict(width=0),
                 colorbar=dict(
                     title=dict(
-                        text=f"{classification_distance_title} to assigned subgroup centroid",
+                        text=colorbar_distance_title,
                         side="right",
-                        font=dict(size=13, color="black")
+                        font=dict(size=20, color="black")
                     ),
-                    tickfont=dict(size=12, color="black"),
+                    tickfont=dict(size=17, color="black"),
                     thickness=20
                 )
             ),
