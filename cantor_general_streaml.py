@@ -2326,7 +2326,7 @@ if has_samples:
     # Larger inner subgroup core; no white separator ring.
     # This makes the categorical subgroup color visually dominant while
     # retaining a clearly visible continuous-value halo around it.
-    inner_core_size = max(3, color_ring_size * 0.45)
+    inner_core_size = max(3, color_ring_size * 0.70)
     center_dot_size = max(2.5, point_size * 0.22)
 
     # 1) Black outer frame
