@@ -2239,7 +2239,8 @@ if (not has_samples) and reference_subgroup is not None and subgroup_reference_d
                     len=0.92,
                     y=0.5,
                     yanchor="middle",
-                    x=1.035,
+                    x=1.003,
+                    xpad=4,
                     xanchor="left",
                     tickfont=dict(size=17)
                 )
@@ -2369,6 +2370,9 @@ if has_samples:
                         font=dict(size=20, color="black")
                     ),
                     tickfont=dict(size=17, color="black"),
+                    x=1.003,
+                    xanchor="left",
+                    xpad=4,
                     thickness=20
                 )
             ),
