@@ -2744,7 +2744,7 @@ else:
      const right=left+opt.width, top=0.94, bottom=top-opt.height;
      const shapes=referenceShapes(r,left,right,bottom,top);
      const line={color:'#333333',width:1.5};
-     shapes.push({type:'rect',xref:'x',yref:'y',...r,line,fillcolor:'rgba(0,0,0,0)',editable:false});
+     shapes.push({type:'rect',xref:'x',yref:'y',...r,line:{color:'black',width:3.5},fillcolor:'rgba(0,0,0,0)',editable:false});
      if(opt.connections){
        shapes.push({type:'line',xref:'paper',yref:'paper',x0:paperX(r.x0),y0:paperY(r.y1),x1:left,y1:bottom,line});
        shapes.push({type:'line',xref:'paper',yref:'paper',x0:paperX(r.x1),y0:paperY(r.y1),x1:right,y1:bottom,line});
@@ -2773,7 +2773,7 @@ else:
  });
 })();
 """.replace("__OPTIONS__", inset_options)
-    fig.update_layout(dragmode="drawrect", newshape=dict(line=dict(color="#333333", width=2), fillcolor="rgba(0,0,0,0)"))
+    fig.update_layout(dragmode="drawrect", newshape=dict(line=dict(color="black", width=3.5), fillcolor="rgba(0,0,0,0)"))
     html = fig.to_html(full_html=False, include_plotlyjs=True, post_script=inset_js,
                        config=dict(responsive=True, displaylogo=False, modeBarButtonsToAdd=["drawrect", "eraseshape"]))
     # Fit the original figure to the iframe width while preserving its aspect ratio.
