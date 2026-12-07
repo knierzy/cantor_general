@@ -406,92 +406,34 @@ def subgroup_rectangles_by_ab(sg):
     return rectangles
 
 
+def subgroup_composition_sets(subgroups):
+    return {sg["name"]: set(sg["points"][["A", "B", "C", "D"]].itertuples(index=False, name=None))
+            for sg in subgroups if not sg["points"].empty}
+
+
 def calculate_subgroup_field_overlaps(subgroup_results):
-    """
-    Calculate actual geometric overlap of the visible subgroup fields.
-
-    Pairwise and three-way intersections are evaluated. For every overlapping
-    combination, the shared intersection area is expressed separately as a
-    percentage of EACH participating subgroup field:
-
-        overlap of A = intersection(A,B,...) / area(A) * 100
-
-    Thus asymmetric overlap is preserved. Example:
-        A–B: A 30% | B 60%
-
-    For a three-way overlap:
-        A–B–C: A 20% | B 35% | C 55%
-    """
-    valid = [sg for sg in subgroup_results if not sg["points"].empty]
-
-    rect_maps = {
-        sg["name"]: subgroup_rectangles_by_ab(sg)
-        for sg in valid
-    }
-
-    total_areas = {}
-    for sg in valid:
-        name = sg["name"]
-        total_areas[name] = sum(
-            (x_max - x_min) * (y_max - y_min)
-            for x_min, x_max, y_min, y_max in rect_maps[name].values()
-        )
-
+    """All nonempty intersections of two or more generated composition sets."""
+    sets = subgroup_composition_sets(subgroup_results)
     overlaps = []
+    names = list(sets)
 
-    # Evaluate pairwise and three-way overlaps.
-    max_order = min(3, len(valid))
+    def extend(prefix, shared, start):
+        for i in range(start, len(names)):
+            name = names[i]
+            common = sets[name] if shared is None else shared & sets[name]
+            if not common:
+                continue  # No superset of an empty intersection can overlap.
+            members = prefix + [name]
+            order = len(members)
+            if order >= 2:
+                percentages = {n: 100.0 * len(common) / len(sets[n]) for n in members}
+                overlaps.append({"Names": members, "Order": order,
+                                 "Shared_count": len(common), "Percentages": percentages,
+                                 "Max_percent": max(percentages.values())})
+            extend(members, common, i + 1)
 
-    for order in range(2, max_order + 1):
-        for combo in itertools.combinations(valid, order):
-            names = [sg["name"] for sg in combo]
-            maps = [rect_maps[name] for name in names]
-
-            common_abs = set(maps[0].keys())
-            for rect_map in maps[1:]:
-                common_abs &= set(rect_map.keys())
-
-            intersection_area = 0.0
-
-            for ab in common_abs:
-                rects = [rect_map[ab] for rect_map in maps]
-
-                overlap_x = max(
-                    0.0,
-                    min(r[1] for r in rects) - max(r[0] for r in rects)
-                )
-                overlap_y = max(
-                    0.0,
-                    min(r[3] for r in rects) - max(r[2] for r in rects)
-                )
-
-                intersection_area += overlap_x * overlap_y
-
-            if intersection_area <= 0:
-                continue
-
-            percentages = {
-                name: (
-                    intersection_area / total_areas[name] * 100.0
-                    if total_areas[name] > 0 else 0.0
-                )
-                for name in names
-            }
-
-            overlaps.append({
-                "Names": names,
-                "Order": order,
-                "Intersection_area": intersection_area,
-                "Percentages": percentages,
-                # Sorting score: strongest affected participating subgroup.
-                "Max_percent": max(percentages.values()),
-            })
-
-    return sorted(
-        overlaps,
-        key=lambda row: (row["Order"], row["Max_percent"]),
-        reverse=True
-    )
+    extend([], None, 0)
+    return sorted(overlaps, key=lambda row: (row["Order"], row["Max_percent"]), reverse=True)
 
 
 def add_overlap_hatching(
@@ -1444,6 +1386,10 @@ st.header("3. Generate subgroup fields")
 # updating the app code.
 generated_subgroups = []
 
+if len({sg["name"] for sg in subgroup_defs}) != len(subgroup_defs):
+    st.error("Subgroup names must be unique.")
+    st.stop()
+
 for sg in subgroup_defs:
     points = build_subgroup_points(sg["ranges"])
     generated_subgroups.append({
@@ -1612,6 +1558,10 @@ with pc4:
         )
     )
 
+show_locality_labels = st.checkbox("Show locality / sample labels", value=False, disabled=df is None or df.empty)
+locality_label_size = st.slider("Locality label font size", 8, 40, 14, 1, disabled=not show_locality_labels or df is None or df.empty)
+locality_arrow_length = st.slider("Locality arrow length (px)", 15, 150, 45, 5, disabled=not show_locality_labels or df is None or df.empty)
+
 subgroup_transparency = st.slider(
     "Subgroup transparency (%)",
     min_value=0,
@@ -1711,8 +1661,8 @@ metric_options = ["Mahalanobis", "Aitchison", "Log-Euclidean"]
 distance_metric = st.selectbox(
     "Multivariate distance metric",
     metric_options,
-    index=1,
-    key="distance_metric_unified_v37",
+    index=0 if df is not None and not df.empty else 1,
+    key="distance_metric_samples_v38" if df is not None and not df.empty else "distance_metric_subgroups_v38",
     help=(
         "Choose Mahalanobis, Aitchison or Log-Euclidean distance. "
         "The selected metric is used for subgroup comparisons "
@@ -1744,6 +1694,8 @@ distance_title = (
     if distance_metric == "Aitchison"
     else "Log-Euclidean distance"
 )
+
+colorbar_distance_title = f"{distance_metric} distance"
 
 # Reference subgroup for the selected distance metric.
 available_reference_groups = [
@@ -1808,10 +1760,10 @@ if has_samples:
     df["Subgroup"] = df["Nearest_Subfield"]
     summary_df = classification_summary(df, generated_subgroups)
 
-    if "Locality" in df.columns and len(df) > 0:
+    if "Locality" in df.columns and len(df) == 1:
         first_locality = str(df["Locality"].iloc[0])
     else:
-        first_locality = "not specified"
+        first_locality = None
 else:
     (
         reference_subgroup,
@@ -1862,14 +1814,13 @@ with plot_col2:
     )
 
 
-# Pairwise and three-way geometric overlap of visible subgroup fields.
-# Percentages are reported separately relative to each participating field.
+# Exact pairwise and higher-order overlap of generated integer compositions.
+# Percentages use the number of valid compositions in each participating subgroup.
 subgroup_field_overlaps = calculate_subgroup_field_overlaps(generated_subgroups)
 
 # Compact in-figure summary: count distinct subgroups involved in overlap,
-# and number of overlapping pairs. Three-way intersections are not additional pairs.
+# and number of overlapping pairs. Higher-order intersections are not additional pairs.
 overlap_pairs = [o for o in subgroup_field_overlaps if o["Order"] == 2]
-overlap_triples = [o for o in subgroup_field_overlaps if o["Order"] == 3]
 overlapping_names = set(name for o in overlap_pairs for name in o["Names"])
 overlap_summary_text = (
     f"{len(overlapping_names)} overlapping subgroups "
@@ -1947,7 +1898,7 @@ if has_samples:
 
     title_line_px = title_fs * 1.35
     method_line_px = method_fs * 1.45
-    locality_line_px = locality_fs * 1.35
+    locality_line_px = locality_fs * 1.35 if first_locality is not None else 0
 
     # Each subgroup row must accommodate the large coloured square as well as
     # the group/count text. A little extra spacing prevents glyphs touching.
@@ -1971,6 +1922,7 @@ if has_samples:
     legend_height_px = (
         padding_top_px
         + title_line_px
+        + method_line_px
         + gap_after_methods_px
         + locality_line_px
         + gap_before_groups_px
@@ -1989,14 +1941,14 @@ if has_samples:
     legend_y0 = max(0.02, legend_y1 - legend_height)
 
     width_entries = [
-        (classification_distance_title, title_fs, True),
-        (f"Locality: {first_locality}", locality_fs, False),
+        ("Subgroup classification", title_fs, True),
+        (classification_distance_title, method_fs, False),
         ("◧◨ Subgroup field overlap", overlap_header_fs, True),
         (overlap_summary_text, overlap_fs, False),
         (parameter_mapping_plain, parameter_mapping_fs, False),
     ]
-    if distance_metric == "Mahalanobis":
-        width_entries.append(("Mahalanobis distance (diagonal covariance)", title_fs, True))
+    if first_locality is not None:
+        width_entries.append((f"Locality: {first_locality}", locality_fs, False))
     for _, row in summary_df.iterrows():
         # Include the colored square, group label and point count on one line.
         width_entries.append((
@@ -2008,24 +1960,15 @@ if has_samples:
         width_entries, PLOT_WIDTH, legend_scale
     ))
 
-    # In-plot classification box: same compact layout as the distance-only view.
-    # The selected metric is the heading; locality follows directly below.
-    # For Mahalanobis, keep the main title large but render the explanatory
-    # parenthetical smaller so it stays comfortably inside the statistics box.
-    if distance_metric == "Mahalanobis":
-        covariance_fs = max(10, int(title_fs * 0.58))
-        classification_heading_html = (
-            f"<span style='font-size:{title_fs}px; font-weight:bold;'>Mahalanobis distance</span> "
-            f"<span style='font-size:{covariance_fs}px; font-weight:normal;'>(diagonal covariance)</span>"
-        )
-    else:
-        classification_heading_html = (
-            f"<span style='font-size:{title_fs}px; font-weight:bold;'>{classification_distance_title}</span>"
-        )
+    # Separate the classification heading from the selected distance metric.
+    classification_heading_html = (
+        f"<span style='font-size:{title_fs}px; font-weight:bold;'>Subgroup classification</span><br>"
+        f"<span style='font-size:{method_fs}px;'>{classification_distance_title}</span>"
+    )
 
     stats_legend_text = (
         f"{classification_heading_html}<br>"
-        f"<span style='font-size:{locality_fs}px;'>Locality: {first_locality}</span><br><br>"
+        + (f"<span style='font-size:{locality_fs}px;'>Locality: {escape(first_locality)}</span><br><br>" if first_locality is not None else "<br>")
     )
 
     for idx, row in summary_df.iterrows():
@@ -2071,7 +2014,7 @@ else:
     legend_height_px = (
         padding_top_px
         + title_fs * 1.35
-        + 2 * reference_fs * 1.35
+        + 3 * reference_fs * 1.35
         + gap_before_groups_px
         + n_subgroups * subgroup_line_px
         + overlap_block_px
@@ -2088,7 +2031,8 @@ else:
         "automatic: largest mean distance" if reference_is_automatic else "user selected"
     )
     width_entries = [
-        (distance_title, title_fs, True),
+        ("Subgroup distances", title_fs, True),
+        (distance_title, reference_fs, False),
         (f"Reference: {ref_text_for_width}", reference_fs, False),
         (f"({ref_note_for_width})", reference_fs, False),
         ("◧◨ Subgroup field overlap", overlap_header_fs, True),
@@ -2113,7 +2057,8 @@ else:
         else "user selected"
     )
     stats_legend_text = (
-        f"<span style='font-size:{title_fs}px; font-weight:bold;'>{distance_title}</span><br>"
+        f"<span style='font-size:{title_fs}px; font-weight:bold;'>Subgroup distances</span><br>"
+        f"<span style='font-size:{reference_fs}px;'>{distance_title}</span><br>"
         f"<span style='font-size:{reference_fs}px; font-style:italic;'>"
         f"Reference: {ref_text}<br>({reference_note})</span><br><br>"
     )
@@ -2294,7 +2239,7 @@ if (not has_samples) and reference_subgroup is not None and subgroup_reference_d
                     yanchor="middle",
                     x=1.035,
                     xanchor="left",
-                    tickfont=dict(size=12)
+                    tickfont=dict(size=17)
                 )
             ),
             hoverinfo="skip",
@@ -2310,10 +2255,10 @@ if (not has_samples) and reference_subgroup is not None and subgroup_reference_d
         y=0.5,
         xref="paper",
         yref="paper",
-        text=f"{distance_title} from {reference_subgroup}",
+        text=colorbar_distance_title,
         textangle=-90,
         showarrow=False,
-        font=dict(size=14, color="black"),
+        font=dict(size=21, color="black"),
         xanchor="center",
         yanchor="middle",
         align="center"
@@ -2381,13 +2326,14 @@ if has_samples:
     # Larger inner subgroup core; no white separator ring.
     # This makes the categorical subgroup color visually dominant while
     # retaining a clearly visible continuous-value halo around it.
-    inner_core_size = max(7, point_size + 3)
+    inner_core_size = max(3, color_ring_size * 0.60)
     center_dot_size = max(2.5, point_size * 0.22)
 
     # 1) Black outer frame
     fig.add_trace(
         go.Scatter(
-            x=df["x"], y=df["y"],
+            x=df["x"].tolist(), y=df["y"].tolist(),
+            meta="observation_marker",
             mode="markers",
             marker=dict(
                 size=outer_black_size,
@@ -2402,11 +2348,13 @@ if has_samples:
     # 2) Outer ring: selected multivariate classification distance
     fig.add_trace(
         go.Scatter(
-            x=df["x"], y=df["y"],
+            x=df["x"].tolist(), y=df["y"].tolist(),
+            meta="observation_marker",
             mode="markers",
             marker=dict(
                 size=color_ring_size,
-                color=sample_distances,
+                color=list(sample_distances),
+                showscale=True,
                 colorscale=sample_distance_colorscale,
                 cmin=0.0,
                 cmax=max_sample_distance,
@@ -2414,11 +2362,11 @@ if has_samples:
                 line=dict(width=0),
                 colorbar=dict(
                     title=dict(
-                        text=classification_distance_title,
+                        text=colorbar_distance_title,
                         side="right",
-                        font=dict(size=13, color="black")
+                        font=dict(size=20, color="black")
                     ),
-                    tickfont=dict(size=12, color="black"),
+                    tickfont=dict(size=17, color="black"),
                     thickness=20
                 )
             ),
@@ -2430,7 +2378,8 @@ if has_samples:
     # 3) Inner core: color of nearest subgroup by selected classification distance
     fig.add_trace(
         go.Scatter(
-            x=df["x"], y=df["y"],
+            x=df["x"].tolist(), y=df["y"].tolist(),
+            meta="observation_marker",
             mode="markers",
             marker=dict(
                 size=inner_core_size,
@@ -2438,7 +2387,7 @@ if has_samples:
                 line=dict(color="black", width=1),
                 opacity=1
             ),
-            text=hover_text,
+            text=list(hover_text),
             hovertemplate="%{text}<extra></extra>",
             name="Uploaded samples",
             showlegend=False
@@ -2499,7 +2448,8 @@ if has_samples:
     # 4) Small black centre point
     fig.add_trace(
         go.Scatter(
-            x=df["x"], y=df["y"],
+            x=df["x"].tolist(), y=df["y"].tolist(),
+            meta="observation_marker",
             mode="markers",
             marker=dict(
                 size=center_dot_size,
@@ -2516,6 +2466,37 @@ if has_samples:
 label_traces = [t for t in fig.data if t.meta == "subgroup_abbreviation"]
 other_traces = [t for t in fig.data if t.meta != "subgroup_abbreviation"]
 fig.data = tuple(other_traces + label_traces)
+
+# Offset labels with arrows; choose candidate positions in display pixels.
+sample_annotations = []
+if has_samples and show_locality_labels:
+    placed = []
+    points = [(float(row.x), float(row.y), str(row.Locality))
+              for row in df.itertuples() if pd.notna(row.x) and pd.notna(row.y)]
+    sx, sy = (PLOT_WIDTH - 100) / 5100, (PLOT_HEIGHT - 100) / 100
+    pixels = [(x*sx, (100-y)*sy) for x,y,_ in points]
+    for i, (x, y, label) in enumerate(points):
+        px, py = pixels[i]
+        w, h = max(20, len(label)*locality_label_size*0.57), locality_label_size*1.35
+        candidates = []
+        for scale in (1, 1.5, 2):
+            for dx, dy in ((1,-1),(-1,-1),(1,1),(-1,1),(0,-1),(0,1),(1,0),(-1,0)):
+                ax, ay = dx*locality_arrow_length*scale, dy*locality_arrow_length*scale
+                cx = px+ax+(w/2 if dx>0 else -w/2 if dx<0 else 0)
+                cy = py+ay
+                box = (cx-w/2, cy-h/2, cx+w/2, cy+h/2)
+                overlap = sum(max(0,min(box[2],q[2])-max(box[0],q[0]))*max(0,min(box[3],q[3])-max(box[1],q[1])) for q in placed)
+                covered = sum(box[0]-8<=u<=box[2]+8 and box[1]-8<=v<=box[3]+8 for u,v in pixels)
+                outside = max(0,-box[0])+max(0,-box[1])+max(0,box[2]-5100*sx)+max(0,box[3]-100*sy)
+                candidates.append((overlap+covered*10000+outside*100+scale, ax,ay,dx,box))
+        _, ax, ay, dx, box = min(candidates, key=lambda v:v[0])
+        placed.append(box)
+        sample_annotations.append(dict(x=x,y=y,xref="x",yref="y",ax=ax,ay=ay,
+            axref="pixel",ayref="pixel",text=escape(label),showarrow=True,
+            arrowhead=2,arrowsize=1.6,arrowwidth=1,arrowcolor="black",
+            standoff=outer_black_size/2+2,xanchor="left" if dx>0 else "right" if dx<0 else "center",
+            font=dict(size=locality_label_size,color="black",family="Arial"),
+            bgcolor="rgba(255,255,255,0.75)",borderpad=2))
 
 
 tickvals = list(X_LABELS.keys())
@@ -2604,7 +2585,7 @@ fig.add_shape(
 # Unlike a separately positioned shape, the border follows the text when
 # Streamlit resizes the chart to the available browser width.
 fig.update_layout(
-    annotations=[
+    annotations=sample_annotations + [
         dict(
             x=legend_x0,
             y=legend_y1,
@@ -2627,7 +2608,140 @@ fig.update_layout(
 )
 
 
-st.plotly_chart(fig, use_container_width=True)
+# Interactive inset is rendered entirely in the browser, without Streamlit reruns.
+import streamlit.components.v1 as components
+import json
+
+show_zoom_inset = st.checkbox("Enable interactive zoom inset", value=False)
+if not show_zoom_inset:
+    st.plotly_chart(fig, use_container_width=True)
+else:
+    c1, c2, c3 = st.columns(3)
+    inset_width = c1.slider("Inset width (%)", 15, 50, 38)
+    inset_height = c2.slider("Inset height (%)", 15, 50, 38)
+    inset_connections = c3.checkbox("Show connecting lines", value=True)
+    st.caption("Use Draw rectangle in the toolbar and drag over a region. Draw again to replace it. Reset inset removes it. Use Download PNG with inset for export.")
+    inset_options = json.dumps(dict(width=inset_width/100, height=inset_height/100,
+                                    connections=inset_connections, legendRight=legend_x1,
+                                    exportWidth=int(PLOT_WIDTH), exportHeight=int(PLOT_HEIGHT)))
+    inset_js = r"""
+(function() {
+ const gd = document.getElementById('{plot_id}');
+ const opt = __OPTIONS__;
+ const baseShapes = JSON.parse(JSON.stringify(gd.layout.shapes || []));
+ const baseData = gd.data.slice();
+ const baseAnnotations = JSON.parse(JSON.stringify(gd.layout.annotations || []));
+ const baseCount = baseData.length;
+ const xr = gd.layout.xaxis.range.slice(), yr = gd.layout.yaxis.range.slice();
+ let busy = false;
+ let current = null;
+ const bar = document.createElement('div');
+ bar.style.cssText = 'display:flex;gap:12px;padding:5px;font:14px Arial';
+ gd.parentNode.insertBefore(bar, gd);
+ function button(label, fn) { const b=document.createElement('button'); b.textContent=label; b.onclick=fn; bar.appendChild(b); }
+ button('Draw rectangle', () => Plotly.relayout(gd,{dragmode:'drawrect'}));
+ button('Reset inset', () => render(null));
+ button('Download PNG with inset', () => Plotly.downloadImage(gd,{format:'png',filename:'cantor_grid_inset',width:gd._fullLayout.width,height:gd._fullLayout.height,scale:2}));
+ function intersects(t,r) {
+   if (!t.x || !t.y || !t.x.length || !t.y.length) return false;
+   // Colorbar-only traces have no finite coordinates; sample halos must be copied.
+   const xs=Array.from(t.x).filter(Number.isFinite), ys=Array.from(t.y).filter(Number.isFinite);
+   return xs.length && ys.length && Math.max(...xs)>=r.x0 && Math.min(...xs)<=r.x1 && Math.max(...ys)>=r.y0 && Math.min(...ys)<=r.y1;
+ }
+ function paperX(x){return (x-xr[0])/(xr[1]-xr[0]);}
+ function paperY(y){return (y-yr[0])/(yr[1]-yr[0]);}
+ // Recalculate labels in actual display pixels whenever an inset is drawn.
+ const canvas=document.createElement('canvas'), ctx=canvas.getContext('2d');
+ function positionLabels(r,left,right,bottom,top){
+   const sz=gd._fullLayout._size, W=sz.w,H=sz.h;
+   const inset=[left*W,(1-top)*H,right*W,(1-bottom)*H];
+   const fixed=baseAnnotations.filter(a=>!(a.showarrow&&a.xref==='x'&&a.yref==='y'));
+   const samples=baseAnnotations.filter(a=>a.showarrow&&a.xref==='x'&&a.yref==='y');
+   const legend=gd.querySelector('.annotation[data-index="'+(baseAnnotations.length-1)+'"]');
+   const plotRect=gd.getBoundingClientRect();
+   const blocked=[inset.map((v,i)=>v+(i<2?-8:8))];
+   if(legend){const q=legend.getBoundingClientRect();blocked.push([q.left-plotRect.left-sz.l-5,q.top-plotRect.top-sz.t-5,q.right-plotRect.left-sz.l+5,q.bottom-plotRect.top-sz.t+5]);}
+   const inside=a=>a.x>=r.x0&&a.x<=r.x1&&a.y>=r.y0&&a.y<=r.y1;
+   const main=a=>[paperX(a.x)*W,(1-paperY(a.y))*H];
+   const zoom=a=>[inset[0]+(a.x-r.x0)/(r.x1-r.x0)*(inset[2]-inset[0]),inset[3]-(a.y-r.y0)/(r.y1-r.y0)*(inset[3]-inset[1])];
+   const area=(a,b)=>Math.max(0,Math.min(a[2],b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[3],b[3])-Math.max(a[1],b[1]));
+   function crosses(p,q,b){let lo=0,hi=1;for(let i=0;i<2;i++){let d=q[i]-p[i];if(Math.abs(d)<1e-9){if(p[i]<b[i]||p[i]>b[i+2])return false;}else{let u=(b[i]-p[i])/d,v=(b[i+2]-p[i])/d;lo=Math.max(lo,Math.min(u,v));hi=Math.min(hi,Math.max(u,v));if(lo>hi)return false;}}return true;}
+   function arrange(items,project,bounds,obstacles,axis){
+     const pts=items.map(project), placed=[], arrows=[], out=[];
+     const order=items.map((a,i)=>i).sort((i,j)=>String(items[j].text).length-String(items[i].text).length);
+     for(const i of order){const a=items[i],p=pts[i];
+       if(obstacles.some(b=>p[0]>=b[0]&&p[0]<=b[2]&&p[1]>=b[1]&&p[1]<=b[3]))continue;
+       const fs=a.font?.size||14;ctx.font=fs+'px Arial';
+       const el=document.createElement('textarea');el.innerHTML=a.text;
+       const w=ctx.measureText(el.value).width+12,h=fs*1.5+8;
+       const length=Math.max(15,Math.abs(a.ax||a.ay||30));let best=null;
+       for(const scale of [0.65,1,1.35,1.8,2.4,3.2,4.5])for(let k=0;k<16;k++){
+         const angle=k*Math.PI/8,dx=Math.cos(angle),dy=Math.sin(angle);
+         const ax=dx*length*scale,ay=dy*length*scale;
+         const anchor=dx>0.25?'left':dx<-.25?'right':'center';
+         const cx=p[0]+ax+(anchor==='left'?w/2:anchor==='right'?-w/2:0),cy=p[1]+ay;
+         const b=[cx-w/2,cy-h/2,cx+w/2,cy+h/2],q=[p[0]+ax,p[1]+ay];
+         if(b[0]<bounds[0]+3||b[1]<bounds[1]+3||b[2]>bounds[2]-3||b[3]>bounds[3]-3)continue;
+         if(obstacles.some(o=>area(b,o)>0||crosses(p,q,o)))continue;
+         let score=scale*10+Math.abs(scale-1)*15;
+         for(const o of placed)score+=area(b,o)*100+(crosses(p,q,o)?5000:0);
+         for(const v of pts)if(v!==p&&v[0]>=b[0]-7&&v[0]<=b[2]+7&&v[1]>=b[1]-7&&v[1]<=b[3]+7)score+=100000;
+         for(const line of arrows)if(crosses(line[0],line[1],b))score+=5000;
+         if(!best||score<best.score)best={score,b,q,ax,ay,anchor};
+       }
+       // If no safe location exists, keep the marker visible and omit its label.
+       if(!best)continue;
+       placed.push(best.b);arrows.push([p,best.q]);out.push({...a,xref:axis==='main'?'x':'x2',yref:axis==='main'?'y':'y2',ax:best.ax,ay:best.ay,xanchor:best.anchor,yanchor:'middle'});
+     }return out;
+   }
+   return fixed.concat(arrange(samples,main,[0,0,W,H],blocked,'main'),arrange(samples.filter(inside),zoom,inset,[],'zoom'));
+ }
+ async function render(r) {
+   if(busy) return; busy=true;
+   try {
+     if(gd.data.length>baseCount) await Plotly.deleteTraces(gd,Array.from({length:gd.data.length-baseCount},(_,i)=>baseCount+i));
+     current=r;
+     if(!r){await Plotly.relayout(gd,{shapes:baseShapes,annotations:baseAnnotations,xaxis2:null,yaxis2:null,dragmode:'drawrect'});return;}
+     const left=Math.min(0.94-opt.width,Math.max(0.30,opt.legendRight+0.035));
+     const right=left+opt.width, top=0.94, bottom=top-opt.height;
+     const shapes=baseShapes.slice();
+     const line={color:'#333333',width:1.5};
+     shapes.push({type:'rect',xref:'x',yref:'y',...r,line,fillcolor:'rgba(0,0,0,0)',editable:false});
+     if(opt.connections){
+       shapes.push({type:'line',xref:'paper',yref:'paper',x0:paperX(r.x0),y0:paperY(r.y1),x1:left,y1:bottom,line});
+       shapes.push({type:'line',xref:'paper',yref:'paper',x0:paperX(r.x1),y0:paperY(r.y1),x1:right,y1:bottom,line});
+     }
+     for(const sh of baseShapes){
+       if(sh.type==='line' && (!sh.xref || sh.xref==='x') && (!sh.yref || sh.yref==='y')) shapes.push({...sh,xref:'x2',yref:'y2'});
+     }
+     const tx=gd.layout.xaxis.tickvals || [], tt=gd.layout.xaxis.ticktext || [];
+     const ticks=tx.map((v,i)=>[v,tt[i]]).filter(v=>v[0]>=r.x0&&v[0]<=r.x1);
+     const annotations=positionLabels(r,left,right,bottom,top);
+     await Plotly.relayout(gd,{shapes,annotations,xaxis2:{domain:[left,right],range:[r.x0,r.x1],anchor:'y2',fixedrange:true,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'#333',tickvals:ticks.map(v=>v[0]),ticktext:ticks.map(v=>v[1]),tickfont:{size:11},ticks:'outside'},yaxis2:{domain:[bottom,top],range:[r.y0,r.y1],anchor:'x2',fixedrange:true,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'#333',tickfont:{size:11},ticks:'outside'},dragmode:'drawrect'});
+     const copies=[{type:'scatter',mode:'none',x:[r.x0,r.x1,r.x1,r.x0,r.x0],y:[r.y0,r.y0,r.y1,r.y1,r.y0],fill:'toself',fillcolor:'white',hoverinfo:'skip',showlegend:false,xaxis:'x2',yaxis:'y2'}];
+     for(const t of baseData){if(t.meta!=="observation_marker" && !intersects(t,r))continue;const c={...t,xaxis:'x2',yaxis:'y2',showlegend:false};delete c.uid; if(c.marker)c.marker={...c.marker,showscale:false}; copies.push(c);}
+     await Plotly.addTraces(gd,copies);
+   } finally {busy=false;}
+ }
+ gd.on('plotly_relayout',function(e){
+   if(busy)return;
+   if(!Object.keys(e).some(k=>k==='shapes'||k.startsWith('shapes[')))return;
+   const ss=gd.layout.shapes||[];
+   const sh=Array.from(ss).reverse().find(s=>s.type==='rect'&&s.editable!==false&&(!s.xref||s.xref==='x')&&(!s.yref||s.yref==='y'));
+   if(!sh)return;
+   const r={x0:Math.min(+sh.x0,+sh.x1),x1:Math.max(+sh.x0,+sh.x1),y0:Math.min(+sh.y0,+sh.y1),y1:Math.max(+sh.y0,+sh.y1)};
+   if(r.x1-r.x0>0.01&&r.y1-r.y0>0.01)render(r);
+ });
+})();
+""".replace("__OPTIONS__", inset_options)
+    fig.update_layout(dragmode="drawrect", newshape=dict(line=dict(color="#333333", width=2), fillcolor="rgba(0,0,0,0)"))
+    html = fig.to_html(full_html=False, include_plotlyjs=True, post_script=inset_js,
+                       config=dict(responsive=True, displaylogo=False, modeBarButtonsToAdd=["drawrect", "eraseshape"]))
+    # Fit the original figure to the iframe width while preserving its aspect ratio.
+    html = '<style>body{margin:0} .plotly-graph-div{width:100%!important}</style>' + html
+    components.html(html, height=int(PLOT_HEIGHT)+65, scrolling=True)
+    st.caption("The regular PNG download below exports the overview only. Use the browser button above to include the inset.")
+
 
 
 # ========================================================
@@ -2660,87 +2774,87 @@ except Exception as exc:
 
 
 # ========================================================
-# Export detailed geometric subgroup overlap statistics
+# Export detailed compositional subgroup overlap statistics
 # ========================================================
 st.subheader("Export subgroup overlap statistics")
 st.caption(
-    "The report uses the exact displayed subgroup rectangles (including 0.45 "
-    "coordinate padding and clipping). Areas are in Cantor plot coordinate units squared. "
-    "Pairwise and three-way intersections are listed separately; a three-way "
-    "intersection is already included in each corresponding pairwise intersection."
+    "Overlap is calculated from exact shared integer compositions generated from "
+    "the subgroup ranges, not from plot areas or measured sample frequencies. "
+    "Higher-order intersections are inclusive: their shared compositions also count in the corresponding lower-order intersections. "
+    "The analysis uses the same composition domain as the diagram (1 <= A+B <= 99)."
 )
 
-def build_overlap_excel(subgroups, overlap_rows):
-    valid = [sg for sg in subgroups if not sg["points"].empty]
-    maps = {sg["name"]: subgroup_rectangles_by_ab(sg) for sg in valid}
-    areas = {
-        name: sum((r[1]-r[0]) * (r[3]-r[2]) for r in rectangles.values())
-        for name, rectangles in maps.items()
-    }
-    pair_rows = []
-    triple_rows = []
-    slice_rows = []
+
+def build_overlap_excel(subgroups, overlap_rows, labels):
+    sets = subgroup_composition_sets(subgroups)
+    pair_rows, multi_rows, slice_rows = [], [], []
+    pair_shared = set()
+    involved = set()
     for item in overlap_rows:
         names = item["Names"]
-        record = {
-            "Group 1": names[0],
-            "Group 2": names[1],
-            "Group 3": names[2] if len(names) == 3 else "",
-            "Intersection area (plot units²)": item["Intersection_area"],
-            "Group 1 total area": areas[names[0]],
-            "Group 2 total area": areas[names[1]],
-            "Group 1 overlap (%)": item["Percentages"][names[0]],
-            "Group 2 overlap (%)": item["Percentages"][names[1]],
-        }
-        if len(names) == 3:
-            record["Group 3 total area"] = areas[names[2]]
-            record["Group 3 overlap (%)"] = item["Percentages"][names[2]]
-            triple_rows.append(record)
-        else:
+        shared = set.intersection(*(sets[name] for name in names))
+        order = len(names)
+        record = {f"Group {i+1}": name for i, name in enumerate(names)}
+        record["Shared compositions"] = len(shared)
+        for i, name in enumerate(names, 1):
+            record[f"Group {i} total compositions"] = len(sets[name])
+            record[f"Group {i} overlap (%)"] = item["Percentages"][name]
+        if order == 2:
             pair_rows.append(record)
-        common = set.intersection(*(set(maps[name]) for name in names))
-        for ab in sorted(common, reverse=True):
-            rects = [maps[name][ab] for name in names]
-            x0, x1 = max(r[0] for r in rects), min(r[1] for r in rects)
-            y0, y1 = max(r[2] for r in rects), min(r[3] for r in rects)
-            if x1 <= x0 or y1 <= y0:
-                continue
-            slice_rows.append({
-                "Intersection order": len(names),
-                "Groups": " | ".join(names),
-                "AB (%)": ab,
-                "CD (%)": 100 - ab,
-                "X min": x0, "X max": x1,
-                "Y min": y0, "Y max": y1,
-                "Intersection area (plot units²)": (x1-x0)*(y1-y0),
-            })
-    involved = set(name for item in overlap_rows if item["Order"] == 2 for name in item["Names"])
+            pair_shared.update(shared)
+            involved.update(names)
+        else:
+            multi_rows.append({"Intersection order": order, **record})
+        by_ab = {}
+        for comp in shared:
+            by_ab.setdefault(comp[0]+comp[1], []).append(comp)
+        for ab, comps in sorted(by_ab.items(), reverse=True):
+            row = {"Intersection order": order, "Groups": " | ".join(names),
+                   f"{labels[0]} + {labels[1]} (%)": ab,
+                   f"{labels[2]} + {labels[3]} (%)": 100-ab,
+                   "Shared compositions": len(comps)}
+            for i, label in enumerate(labels):
+                row[f"{label} min (%)"] = min(c[i] for c in comps)
+                row[f"{label} max (%)"] = max(c[i] for c in comps)
+            slice_rows.append(row)
+    n = len(sets)
+    possible = n*(n-1)//2
+    max_order = max((item["Order"] for item in overlap_rows), default=0)
+    order_counts = {}
+    for item in overlap_rows:
+        order_counts[item["Order"]] = order_counts.get(item["Order"], 0) + 1
     overview = pd.DataFrame([
-        {"Metric": "Valid subgroups", "Value": len(valid)},
-        {"Metric": "Subgroups involved in overlaps", "Value": len(involved)},
-        {"Metric": "Overlapping pairs", "Value": len(pair_rows)},
-        {"Metric": "Overlapping triples", "Value": len(triple_rows)},
-        {"Metric": "Possible subgroup pairs", "Value": len(valid)*(len(valid)-1)//2},
-        {"Metric": "Percentage of possible pairs overlapping (%)",
-         "Value": 100*len(pair_rows)/(len(valid)*(len(valid)-1)//2)
-         if len(valid)>1 else 0},
-        {"Metric": "Sum of pairwise intersection areas (not union)",
-         "Value": sum(r["Intersection area (plot units²)"] for r in pair_rows)},
-    ])
+        ("Valid subgroups", n),
+        ("Subgroups involved in overlaps", len(involved)),
+        ("Overlapping pairs", len(pair_rows)),
+        ("Higher-order intersections (3+)", len(multi_rows)),
+        ("Maximum intersection order", max_order),
+        *[(f"Overlapping {k}-way combinations", order_counts.get(k, 0))
+          for k in range(3, max_order + 1)],
+        ("Possible subgroup pairs", possible),
+        ("Percentage of possible pairs overlapping (%)", 100*len(pair_rows)/possible if possible else 0),
+        ("Unique compositions shared by at least two subgroups", len(pair_shared)),
+    ], columns=["Metric", "Value"])
     groups = pd.DataFrame([
-        {"Subgroup": name, "Field area (plot units²)": area,
-         "AB slices": len(maps[name]),
+        {"Subgroup": name, "Valid integer compositions": len(comps),
+         "AB slices": len({c[0]+c[1] for c in comps}),
          "Overlapping other subgroups": sum(name in item["Names"] for item in overlap_rows if item["Order"] == 2)}
-        for name, area in areas.items()
-    ])
+        for name, comps in sets.items()
+    ], columns=["Subgroup", "Valid integer compositions", "AB slices", "Overlapping other subgroups"])
+    def overlap_columns(order):
+        return ([f"Group {i}" for i in range(1, order+1)] + ["Shared compositions"] +
+                [col for i in range(1, order+1) for col in (f"Group {i} total compositions", f"Group {i} overlap (%)")])
+    slice_columns = ["Intersection order", "Groups", f"{labels[0]} + {labels[1]} (%)",
+                     f"{labels[2]} + {labels[3]} (%)", "Shared compositions"] + [
+                         f"{label} {bound} (%)" for label in labels for bound in ("min", "max")]
     output = BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         for sheet, frame in [
             ("Overview", overview),
-            ("Subgroup areas", groups),
-            ("Pairwise overlaps", pd.DataFrame(pair_rows)),
-            ("Three-way overlaps", pd.DataFrame(triple_rows)),
-            ("Overlaps by AB slice", pd.DataFrame(slice_rows)),
+            ("Subgroup compositions", groups),
+            ("Pairwise overlaps", pd.DataFrame(pair_rows, columns=overlap_columns(2))),
+            ("Multi-way overlaps", pd.DataFrame(multi_rows, columns=["Intersection order"] + overlap_columns(max(3, max_order)))),
+            ("Overlaps by AB slice", pd.DataFrame(slice_rows, columns=slice_columns)),
         ]:
             frame.to_excel(writer, sheet_name=sheet, index=False)
             ws = writer.sheets[sheet]
@@ -2759,7 +2873,7 @@ def build_overlap_excel(subgroups, overlap_rows):
     return output.getvalue()
 
 try:
-    overlap_xlsx = build_overlap_excel(generated_subgroups, subgroup_field_overlaps)
+    overlap_xlsx = build_overlap_excel(generated_subgroups, subgroup_field_overlaps, labels)
     st.download_button(
         "Download overlap statistics (Excel)",
         data=overlap_xlsx,
