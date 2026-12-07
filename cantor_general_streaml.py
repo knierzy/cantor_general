@@ -2756,7 +2756,7 @@ else:
      const stride=Math.max(1,Math.ceil(allTicks.length/maxLabels));
      const ticks=allTicks.filter((v,i)=>i%stride===0);
      const annotations=positionLabels(r,left,right,bottom,top);
-     await Plotly.relayout(gd,{shapes,annotations,xaxis2:{domain:[left,right],range:[r.x0,r.x1],anchor:'y2',fixedrange:true,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'#333',tickvals:ticks.map(v=>v[0]),ticktext:ticks.map(v=>v[1]),tickfont:{size:17},ticks:'outside'},yaxis2:{domain:[bottom,top],range:[r.y0,r.y1],anchor:'x2',fixedrange:true,tick0:0,dtick:5,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'#333',tickfont:{size:11},ticks:'outside'},dragmode:'drawrect'});
+     await Plotly.relayout(gd,{shapes,annotations,xaxis2:{domain:[left,right],range:[r.x0,r.x1],anchor:'y2',fixedrange:true,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'black',linewidth:3,tickvals:ticks.map(v=>v[0]),ticktext:ticks.map(v=>v[1]),tickfont:{size:17},ticks:'outside'},yaxis2:{domain:[bottom,top],range:[r.y0,r.y1],anchor:'x2',fixedrange:true,tick0:0,dtick:5,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'black',linewidth:3,tickfont:{size:11},ticks:'outside'},dragmode:'drawrect'});
      const copies=[{type:'scatter',mode:'none',x:[r.x0,r.x1,r.x1,r.x0,r.x0],y:[r.y0,r.y0,r.y1,r.y1,r.y0],fill:'toself',fillcolor:'white',hoverinfo:'skip',showlegend:false,xaxis:'x2',yaxis:'y2'}];
      for(const t of baseData){if(t.meta!=="observation_marker" && !intersects(t,r))continue;const c={...t,xaxis:'x2',yaxis:'y2',showlegend:false};delete c.uid; if(c.marker)c.marker={...c.marker,showscale:false}; copies.push(c);}
      await Plotly.addTraces(gd,copies);
