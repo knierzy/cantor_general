@@ -11,6 +11,8 @@ import plotly.graph_objects as go
 from plotly.colors import sample_colorscale
 import streamlit as st
 import math
+from functools import partial
+from importlib.metadata import version as package_version
 
 # ------------------------------------------------------------
 # Find Chromium / Chrome for Kaleido PNG export
@@ -72,6 +74,24 @@ with st.expander("Example datasets", expanded=True):
         "For this example, define A = Smectite, B = Illite, "
         "C = Kaolinite and D = Chlorite."
     )
+
+# Bounded, session-local cache. Exact input keys are used rather than sampled
+# DataFrame hashes, so scientific results are never reused for changed data.
+def memo_current(name, key, compute):
+    state_key = "_cantor_performance_" + name
+    current = st.session_state.get(state_key)
+    if current is None or current[0] != key:
+        current = (key, compute())
+        st.session_state[state_key] = current
+    return current[1]
+
+
+def read_excel_cached(uploaded_file, slot):
+    data = uploaded_file.getvalue()
+    # Return a copy: callers clean, rename or normalize the imported data.
+    return memo_current("excel_" + slot, data,
+                        lambda: pd.read_excel(BytesIO(data))).copy(deep=True)
+
 
 # ============================================================
 # Core Cantor-grid geometry
@@ -163,11 +183,12 @@ def calculate_final_position(a, b, c, d):
     return raw_y, raw_x
 
 
-def add_gray_cantor_grid(fig, grid_opacity=1.0):
+def build_gray_cantor_grid_traces(grid_opacity=1.0):
     """
     Reproduces the gray triangular Cantor-grid domain from the original garnet app.
     Coordinates are added directly in final (rotated) orientation.
     """
+    traces = []
     for i, (row_start, height, label) in enumerate(RECTANGLES):
         width = i + 1
         gradient_steps = 5 if i >= 90 else 10
@@ -185,7 +206,7 @@ def add_gray_cantor_grid(fig, grid_opacity=1.0):
 
             # raw rectangle was x=[0,width], y=[raw_y0,raw_y1]
             # after original rotation: x<-raw_y, y<-raw_x
-            fig.add_trace(
+            traces.append(
                 go.Scatter(
                     x=[raw_y0, raw_y1, raw_y1, raw_y0, raw_y0],
                     y=[0, 0, width, width, 0],
@@ -199,7 +220,7 @@ def add_gray_cantor_grid(fig, grid_opacity=1.0):
 
         # Internal grid lines (the original vertical lines become horizontal after rotation)
         for raw_x in range(1, width):
-            fig.add_trace(
+            traces.append(
                 go.Scatter(
                     x=[row_start, row_start + height],
                     y=[raw_x, raw_x],
@@ -209,6 +230,15 @@ def add_gray_cantor_grid(fig, grid_opacity=1.0):
                     showlegend=False
                 )
             )
+    return traces
+
+
+def add_gray_cantor_grid(fig, grid_opacity=1.0):
+    # Preserve every original trace, its order, styling and coordinates.
+    # Reuse the prebuilt grid only when its opacity is unchanged.
+    traces = memo_current("gray_grid", grid_opacity,
+                          lambda: build_gray_cantor_grid_traces(grid_opacity))
+    fig.add_traces(traces)
 
 
 def build_subgroup_points(ranges):
@@ -1073,7 +1103,7 @@ def classification_summary(df_input, subgroup_results):
 
 
 def read_uploaded_dataset(uploaded_file, labels):
-    df = pd.read_excel(uploaded_file)
+    df = read_excel_cached(uploaded_file, "observations")
     generic = ["A", "B", "C", "D"]
 
     if all(label in df.columns for label in labels):
@@ -1256,7 +1286,7 @@ The letters A–D refer to the parameter names defined above.
 
     if subgroup_file is not None:
         try:
-            sg_df = pd.read_excel(subgroup_file)
+            sg_df = read_excel_cached(subgroup_file, "ranges")
 
             # Clean Excel column names (spaces / non-breaking spaces / capitalization)
             sg_df.columns = (
@@ -1370,7 +1400,7 @@ if definition_mode == "Upload Excel file (raw data)":
     )
     if raw_file is not None:
         try:
-            raw_df = pd.read_excel(raw_file)
+            raw_df = read_excel_cached(raw_file, "raw")
             raw_df.columns = [str(c).replace("\u00a0", " ").strip() for c in raw_df.columns]
             aliases = {str(c).casefold(): c for c in raw_df.columns}
             required = ["Subgroup", "A", "B", "C", "D"]
@@ -1423,22 +1453,27 @@ if definition_mode == "Upload Excel file (raw data)":
 
 st.header("3. Generate subgroup fields")
 
-# Always regenerate from the currently visible/manual or uploaded range definitions.
-# This avoids stale Streamlit session-state data after switching input mode or
-# updating the app code.
-generated_subgroups = []
+# Reuse generated compositions only while the exact current ranges match.
+subgroup_key = tuple(
+    (sg["name"], tuple(tuple(bounds) for bounds in sg["ranges"]))
+    for sg in subgroup_defs
+)
 
 if len({sg["name"] for sg in subgroup_defs}) != len(subgroup_defs):
     st.error("Subgroup names must be unique.")
     st.stop()
 
-for sg in subgroup_defs:
-    points = build_subgroup_points(sg["ranges"])
-    generated_subgroups.append({
-        "name": sg["name"],
-        "ranges": sg["ranges"],
-        "points": points
-    })
+
+def generate_current_subgroups():
+    return [
+        {"name": name, "ranges": ranges, "points": build_subgroup_points(ranges)}
+        for name, ranges in subgroup_key
+    ]
+
+
+generated_subgroups = memo_current(
+    "generated_subgroups", subgroup_key, generate_current_subgroups
+)
 
 if generated_subgroups:
     summary = pd.DataFrame([
@@ -1782,12 +1817,18 @@ if has_samples:
     subgroup_distance_color_map = {}
 
     # Classify samples with the SAME metric selected above for subgroup distances.
-    df, subgroup_means, subgroup_sigmas = classify_by_selected_distance(
-        df,
-        generated_subgroups,
-        distance_metric=distance_metric,
-        aitchison_zero_replacement=aitchison_zero_replacement
+    sample_key = (tuple(df.columns), tuple(df.itertuples(index=False, name=None)))
+    classified_df, subgroup_means, subgroup_sigmas = memo_current(
+        "classification",
+        (subgroup_key, sample_key, distance_metric, aitchison_zero_replacement),
+        lambda: classify_by_selected_distance(
+            df.copy(deep=True),
+            generated_subgroups,
+            distance_metric=distance_metric,
+            aitchison_zero_replacement=aitchison_zero_replacement
+        )
     )
+    df = classified_df.copy(deep=True)
 
     classification_distance_title = distance_title
     classification_distance_column = "Classification_Distance"
@@ -1818,12 +1859,16 @@ else:
         subgroup_distance_color_map,
         subgroup_means,
         subgroup_sigmas,
-    ) = subgroup_reference_distance_colors(
-        generated_subgroups,
-        colorscale,
-        reference_name=selected_reference_name,
-        distance_metric=distance_metric,
-        aitchison_zero_replacement=aitchison_zero_replacement
+    ) = memo_current(
+        "reference_distances",
+        (subgroup_key, colorscale, selected_reference_name, distance_metric, aitchison_zero_replacement),
+        lambda: subgroup_reference_distance_colors(
+            generated_subgroups,
+            colorscale,
+            reference_name=selected_reference_name,
+            distance_metric=distance_metric,
+            aitchison_zero_replacement=aitchison_zero_replacement
+        )
     )
 
     if colorbar_mode.startswith("Adaptive") and subgroup_reference_distances:
@@ -1863,7 +1908,10 @@ with plot_col2:
 
 # Exact pairwise and higher-order overlap of generated integer compositions.
 # Percentages use the number of valid compositions in each participating subgroup.
-subgroup_field_overlaps = calculate_subgroup_field_overlaps(generated_subgroups)
+subgroup_field_overlaps = memo_current(
+    "overlaps", subgroup_key,
+    lambda: calculate_subgroup_field_overlaps(generated_subgroups)
+)
 
 # Compact in-figure summary: count distinct subgroups involved in overlap,
 # and number of overlapping pairs. Higher-order intersections are not additional pairs.
@@ -2150,21 +2198,24 @@ REFERENCE_GRID_NAME = "cantor_reference_grid"
 AB_GRID_TICKS = [(left + width / 2, label) for left, width, label in RECTANGLES]
 grid_x_max = RECTANGLES[-1][0] + RECTANGLES[-1][1]
 
+reference_shapes = []
 for y in range(5, 100, 5):
-    fig.add_shape(
+    reference_shapes.append(dict(
         name=REFERENCE_GRID_NAME, type="line",
         x0=0, x1=grid_x_max, y0=y, y1=y,
         line=dict(color="rgba(0,0,0,0.25)", width=0.7, dash="dash"),
         layer="above"
-    )
+    ))
 
 for x, _ in AB_GRID_TICKS:
-    fig.add_shape(
+    reference_shapes.append(dict(
         name=REFERENCE_GRID_NAME, type="line",
         x0=x, x1=x, y0=0, y1=100,
         line=dict(color="rgba(0,0,0,0.24)", width=0.65, dash="dash"),
         layer="above"
-    )
+    ))
+
+fig.update_layout(shapes=reference_shapes)
 
 # User-defined subgroup fields over the gray grid
 if show_subgroups and generated_subgroups:
@@ -2836,21 +2887,27 @@ else:
 
 st.subheader("Export figure")
 
-try:
-    img_bytes = fig.to_image(
-       format="png",
-       width=PLOT_WIDTH,
-      height=PLOT_HEIGHT,
-      scale=2
-    )
+def export_overview_png(figure, width, height):
+    # Same export engine, dimensions and scale as the original.
+    return figure.to_image(format="png", width=width, height=height, scale=2)
 
+
+try:
+    # Since Streamlit 1.52 the download data can be generated on demand.
+    # Bind this run's figure and dimensions, not mutable global variables.
+    streamlit_version = tuple(int(part) for part in package_version("streamlit").split(".")[:2])
+    if streamlit_version >= (1, 52):
+        png_data = partial(export_overview_png, fig, PLOT_WIDTH, PLOT_HEIGHT)
+    else:
+        # Backwards compatibility for older installations.
+        png_data = export_overview_png(fig, PLOT_WIDTH, PLOT_HEIGHT)
     st.download_button(
         label="Download PNG",
-        data=img_bytes,
-       file_name="cantor_grid.png",
-        mime="image/png"
+        data=png_data,
+        file_name="cantor_grid.png",
+        mime="image/png",
+        on_click="ignore" if streamlit_version >= (1, 52) else None,
     )
-
 except Exception as exc:
     st.warning(
         "Figure export is currently unavailable. "
@@ -2959,7 +3016,10 @@ def build_overlap_excel(subgroups, overlap_rows, labels):
     return output.getvalue()
 
 try:
-    overlap_xlsx = build_overlap_excel(generated_subgroups, subgroup_field_overlaps, labels)
+    overlap_xlsx = memo_current(
+        "overlap_excel", (subgroup_key, tuple(labels)),
+        lambda: build_overlap_excel(generated_subgroups, subgroup_field_overlaps, labels)
+    )
     st.download_button(
         "Download overlap statistics (Excel)",
         data=overlap_xlsx,
