@@ -1243,6 +1243,11 @@ Example:
 The letters A–D refer to the parameter names defined above.
 """)
 
+    st.caption(
+        'To explore the clay mineral example, upload the example subgroup ranges '
+        'file available in the "Example datasets" section above.'
+    )
+
     subgroup_file = st.file_uploader(
         "Upload subgroup definition file (.xlsx)",
         type=["xlsx"],
@@ -1542,6 +1547,11 @@ or:
 
 **{labels[0]}, {labels[1]}, {labels[2]}, {labels[3]}, Locality**
 """
+    )
+
+    st.caption(
+        'To explore the classification of individual clay mineral compositions, '
+        'upload the example observations file available in the "Example datasets" section above.'
     )
 
     uploaded_file = st.file_uploader(
