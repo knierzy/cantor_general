@@ -1,6 +1,7 @@
 import itertools
 from html import escape
 from io import BytesIO
+from pathlib import Path
 import os
 import shutil
 
@@ -36,6 +37,42 @@ st.caption(
     "Define four compositional parameters, create subgroup fields from parameter ranges, "
     "and optionally add sample points manually or from Excel."
 )
+# Example workbooks bundled with the GitHub repository.
+examples_dir = Path(__file__).resolve().parent / "examples"
+
+with st.expander("Example datasets", expanded=True):
+    st.write(
+        "Download the example Excel files to explore the visualization and "
+        "classification functionalities of the Cantor Diagram app."
+    )
+    example_files = [
+        ("ranges_clay_mineral_subgroups_.xlsx",
+         "Download example subgroup ranges (.xlsx)",
+         "Clay mineral assemblages from 13 compositional subgroups."),
+        ("example_datapoints_.xlsx",
+         "Download example observations (.xlsx)",
+         "Six individual clay mineral compositions for distance-based classification."),
+    ]
+    for filename, button_label, description in example_files:
+        try:
+            file_data = (examples_dir / filename).read_bytes()
+        except OSError:
+            st.warning(f"Example file currently unavailable: {filename}")
+        else:
+            st.download_button(
+                label=button_label,
+                data=file_data,
+                file_name=filename,
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key=f"example_download_{filename}",
+            )
+        st.caption(description)
+    st.info(
+        "Upload the downloaded files in the corresponding data input sections below. "
+        "For this example, define A = Smectite, B = Illite, "
+        "C = Kaolinite and D = Chlorite."
+    )
+
 # ============================================================
 # Core Cantor-grid geometry
 # ============================================================
@@ -1206,6 +1243,11 @@ Example:
 The letters A–D refer to the parameter names defined above.
 """)
 
+    st.caption(
+        'To explore the clay mineral example, upload the example subgroup ranges '
+        'file available in the "Example datasets" section above.'
+    )
+
     subgroup_file = st.file_uploader(
         "Upload subgroup definition file (.xlsx)",
         type=["xlsx"],
@@ -1505,6 +1547,11 @@ or:
 
 **{labels[0]}, {labels[1]}, {labels[2]}, {labels[3]}, Locality**
 """
+    )
+
+    st.caption(
+        'To explore the classification of individual clay mineral compositions, '
+        'upload the example observations file available in the "Example datasets" section above.'
     )
 
     uploaded_file = st.file_uploader(
