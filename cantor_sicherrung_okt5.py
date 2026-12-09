@@ -25,9 +25,9 @@ if chromium_path:
     os.environ["BROWSER_PATH"] = chromium_path
 
 
-st.set_page_config(layout="wide", page_title="Cantor Grids")
+st.set_page_config(layout="wide", page_title="Cantor Diagram")
 
-st.title("Cantor Grids – Four-Parameter Compositional Visualization")
+st.title("Cantor Diagram – Four-Parameter Compositional Visualization")
 st.caption("")
 
 
@@ -1810,7 +1810,7 @@ with plot_col1:
 with plot_col2:
     PLOT_HEIGHT = st.number_input(
         "Plot height (px)", min_value=600, max_value=3500,
-        value=1000, step=50, key="cantor_plot_height"
+        value=1200, step=50, key="cantor_plot_height"
     )
 
 
@@ -2031,7 +2031,7 @@ else:
         "automatic: largest mean distance" if reference_is_automatic else "user selected"
     )
     width_entries = [
-        ("Subgroup distances", title_fs, True),
+        ("Multivariate Distance Measure:", title_fs, True),
         (distance_title, reference_fs, False),
         (f"Reference: {ref_text_for_width}", reference_fs, False),
         (f"({ref_note_for_width})", reference_fs, False),
@@ -2057,7 +2057,7 @@ else:
         else "user selected"
     )
     stats_legend_text = (
-        f"<span style='font-size:{title_fs}px; font-weight:bold;'>Subgroup distances</span><br>"
+        f"<span style='font-size:{title_fs}px; font-weight:bold;'>Multivariate Distance Measure:</span><br>"
         f"<span style='font-size:{reference_fs}px;'>{distance_title}</span><br>"
         f"<span style='font-size:{reference_fs}px; font-style:italic;'>"
         f"Reference: {ref_text}<br>({reference_note})</span><br><br>"
@@ -2096,24 +2096,26 @@ fig = go.Figure()
 # Background first
 add_gray_cantor_grid(fig, grid_opacity=cantor_grid_opacity)
 
-# Reference grid lines
-for y in range(10, 100, 10):
+# Reference grid lines: same styling as the Pettijohn Cantor diagram.
+# One vertical line at the centre of each AB rectangle, independent of
+# the sparser overview axis labels.
+REFERENCE_GRID_NAME = "cantor_reference_grid"
+AB_GRID_TICKS = [(left + width / 2, label) for left, width, label in RECTANGLES]
+grid_x_max = RECTANGLES[-1][0] + RECTANGLES[-1][1]
+
+for y in range(5, 100, 5):
     fig.add_shape(
-        type="line",
-        x0=0,
-        x1=RECTANGLES[-1][0] + RECTANGLES[-1][1] + 10,
-        y0=y,
-        y1=y,
-        line=dict(color="rgba(0,0,0,0.55)", width=0.5, dash="dash"),
+        name=REFERENCE_GRID_NAME, type="line",
+        x0=0, x1=grid_x_max, y0=y, y1=y,
+        line=dict(color="rgba(0,0,0,0.25)", width=0.7, dash="dash"),
         layer="above"
     )
 
-for x in [442, 909.5, 1352, 1769.5, 2162, 2529.5, 2872, 3189.5, 3482,
-          3749.5, 3992, 4209.5, 4402, 4569.5, 4712, 4850.5, 4922, 4995.5, 5037.5]:
+for x, _ in AB_GRID_TICKS:
     fig.add_shape(
-        type="line",
+        name=REFERENCE_GRID_NAME, type="line",
         x0=x, x1=x, y0=0, y1=100,
-        line=dict(color="rgba(0,0,0,0.70)", width=1.0, dash="dash"),
+        line=dict(color="rgba(0,0,0,0.24)", width=0.65, dash="dash"),
         layer="above"
     )
 
@@ -2237,7 +2239,8 @@ if (not has_samples) and reference_subgroup is not None and subgroup_reference_d
                     len=0.92,
                     y=0.5,
                     yanchor="middle",
-                    x=1.035,
+                    x=1.003,
+                    xpad=4,
                     xanchor="left",
                     tickfont=dict(size=17)
                 )
@@ -2367,6 +2370,9 @@ if has_samples:
                         font=dict(size=20, color="black")
                     ),
                     tickfont=dict(size=17, color="black"),
+                    x=1.003,
+                    xanchor="left",
+                    xpad=4,
                     thickness=20
                 )
             ),
@@ -2540,7 +2546,7 @@ fig.update_layout(
         ),
         range=[0, 100],
         constrain="domain",
-        dtick=10,
+        dtick=5,
         tickfont=dict(size=19, color="black"),
         automargin=True,
         showgrid=False,
@@ -2623,6 +2629,7 @@ else:
     st.caption("Use Draw rectangle in the toolbar and drag over a region. Draw again to replace it. Reset inset removes it. Use Download PNG with inset for export.")
     inset_options = json.dumps(dict(width=inset_width/100, height=inset_height/100,
                                     connections=inset_connections, legendRight=legend_x1,
+                                    abTicks=AB_GRID_TICKS, gridName=REFERENCE_GRID_NAME,
                                     exportWidth=int(PLOT_WIDTH), exportHeight=int(PLOT_HEIGHT)))
     inset_js = r"""
 (function() {
@@ -2696,6 +2703,37 @@ else:
    }
    return fixed.concat(arrange(samples,main,[0,0,W,H],blocked,'main'),arrange(samples.filter(inside),zoom,inset,[],'zoom'));
  }
+ // Clip overview reference lines around the inset footprint, expressed
+ // in main-axis coordinates. Build a separate, stronger inset grid.
+ function referenceShapes(r,left,right,bottom,top){
+   const X=p=>xr[0]+p*(xr[1]-xr[0]);
+   const Y=p=>yr[0]+p*(yr[1]-yr[0]);
+   const ix0=X(left),ix1=X(right),iy0=Y(bottom),iy1=Y(top);
+   const out=[];
+   const insetLine={color:'rgba(0,0,0,0.40)',width:1.7,dash:'dash'};
+   for(const sh of baseShapes){
+     if(sh.name!==opt.gridName){out.push(sh);continue;}
+     const horizontal=sh.y0===sh.y1;
+     const variable=horizontal?'x':'y';
+     const lo=sh[variable+'0'],hi=sh[variable+'1'];
+     const cut=horizontal?[ix0,ix1]:[iy0,iy1];
+     const fixed=horizontal?sh.y0:sh.x0;
+     const span=horizontal?[iy0,iy1]:[ix0,ix1];
+     if(fixed>=span[0]&&fixed<=span[1]){
+       for(const [a,b] of [[lo,Math.min(hi,cut[0])],[Math.max(lo,cut[1]),hi]]){
+         if(b>a)out.push({...sh,[variable+'0']:a,[variable+'1']:b});
+       }
+     }else out.push(sh);
+     // Rebuild from the original, uncut line positions, not the
+     // overview fragments. Restrict every line to the selected region.
+     if(horizontal && fixed>r.y0 && fixed<r.y1){
+       out.push({...sh,xref:'x2',yref:'y2',x0:r.x0,x1:r.x1,line:insetLine});
+     }else if(!horizontal && fixed>r.x0 && fixed<r.x1){
+       out.push({...sh,xref:'x2',yref:'y2',y0:r.y0,y1:r.y1,line:insetLine});
+     }
+   }
+   return out;
+ }
  async function render(r) {
    if(busy) return; busy=true;
    try {
@@ -2704,20 +2742,21 @@ else:
      if(!r){await Plotly.relayout(gd,{shapes:baseShapes,annotations:baseAnnotations,xaxis2:null,yaxis2:null,dragmode:'drawrect'});return;}
      const left=Math.min(0.94-opt.width,Math.max(0.30,opt.legendRight+0.035));
      const right=left+opt.width, top=0.94, bottom=top-opt.height;
-     const shapes=baseShapes.slice();
+     const shapes=referenceShapes(r,left,right,bottom,top);
      const line={color:'#333333',width:1.5};
-     shapes.push({type:'rect',xref:'x',yref:'y',...r,line,fillcolor:'rgba(0,0,0,0)',editable:false});
+     shapes.push({type:'rect',xref:'x',yref:'y',...r,line:{color:'black',width:3.5},fillcolor:'rgba(0,0,0,0)',editable:false});
      if(opt.connections){
        shapes.push({type:'line',xref:'paper',yref:'paper',x0:paperX(r.x0),y0:paperY(r.y1),x1:left,y1:bottom,line});
        shapes.push({type:'line',xref:'paper',yref:'paper',x0:paperX(r.x1),y0:paperY(r.y1),x1:right,y1:bottom,line});
      }
-     for(const sh of baseShapes){
-       if(sh.type==='line' && (!sh.xref || sh.xref==='x') && (!sh.yref || sh.yref==='y')) shapes.push({...sh,xref:'x2',yref:'y2'});
-     }
-     const tx=gd.layout.xaxis.tickvals || [], tt=gd.layout.xaxis.ticktext || [];
-     const ticks=tx.map((v,i)=>[v,tt[i]]).filter(v=>v[0]>=r.x0&&v[0]<=r.x1);
+     // Use the real AB centres for inset ticks. Thin labels only when
+     // necessary for readability; all grid lines remain visible.
+     const allTicks=opt.abTicks.filter(v=>v[0]>=r.x0&&v[0]<=r.x1);
+     const maxLabels=Math.max(2,Math.floor(gd._fullLayout._size.w*opt.width/45));
+     const stride=Math.max(1,Math.ceil(allTicks.length/maxLabels));
+     const ticks=allTicks.filter((v,i)=>i%stride===0);
      const annotations=positionLabels(r,left,right,bottom,top);
-     await Plotly.relayout(gd,{shapes,annotations,xaxis2:{domain:[left,right],range:[r.x0,r.x1],anchor:'y2',fixedrange:true,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'#333',tickvals:ticks.map(v=>v[0]),ticktext:ticks.map(v=>v[1]),tickfont:{size:11},ticks:'outside'},yaxis2:{domain:[bottom,top],range:[r.y0,r.y1],anchor:'x2',fixedrange:true,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'#333',tickfont:{size:11},ticks:'outside'},dragmode:'drawrect'});
+     await Plotly.relayout(gd,{shapes,annotations,xaxis2:{domain:[left,right],range:[r.x0,r.x1],anchor:'y2',fixedrange:true,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'black',linewidth:3,tickvals:ticks.map(v=>v[0]),ticktext:ticks.map(v=>v[1]),tickfont:{size:17},ticks:'outside'},yaxis2:{domain:[bottom,top],range:[r.y0,r.y1],anchor:'x2',fixedrange:true,tick0:0,dtick:5,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'black',linewidth:3,tickfont:{size:11},ticks:'outside'},dragmode:'drawrect'});
      const copies=[{type:'scatter',mode:'none',x:[r.x0,r.x1,r.x1,r.x0,r.x0],y:[r.y0,r.y0,r.y1,r.y1,r.y0],fill:'toself',fillcolor:'white',hoverinfo:'skip',showlegend:false,xaxis:'x2',yaxis:'y2'}];
      for(const t of baseData){if(t.meta!=="observation_marker" && !intersects(t,r))continue;const c={...t,xaxis:'x2',yaxis:'y2',showlegend:false};delete c.uid; if(c.marker)c.marker={...c.marker,showscale:false}; copies.push(c);}
      await Plotly.addTraces(gd,copies);
@@ -2734,7 +2773,7 @@ else:
  });
 })();
 """.replace("__OPTIONS__", inset_options)
-    fig.update_layout(dragmode="drawrect", newshape=dict(line=dict(color="#333333", width=2), fillcolor="rgba(0,0,0,0)"))
+    fig.update_layout(dragmode="drawrect", newshape=dict(line=dict(color="black", width=3.5), fillcolor="rgba(0,0,0,0)"))
     html = fig.to_html(full_html=False, include_plotlyjs=True, post_script=inset_js,
                        config=dict(responsive=True, displaylogo=False, modeBarButtonsToAdd=["drawrect", "eraseshape"]))
     # Fit the original figure to the iframe width while preserving its aspect ratio.
