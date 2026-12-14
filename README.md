@@ -69,6 +69,12 @@ python cantor_full_space_classification.py
 Chromium or Google Chrome is required for static figure export via Kaleido.
 
 
+## License
+
+This software is released under the MIT License.
+See the [LICENSE](LICENSE) file for details.
+
+
 ## Author
 
 Wolfgang Knierzinger
