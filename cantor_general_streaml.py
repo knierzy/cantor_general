@@ -2717,271 +2717,8 @@ import streamlit.components.v1 as components
 import json
 
 show_zoom_inset = st.checkbox("Enable interactive zoom inset", value=False)
-enable_layout_editor = st.checkbox("Enable layout editor", value=False)
-
-# Browser-side layout editor
-layout_editor_js = r"""
-(function(){
- const gd=document.getElementById('{plot_id}');
- const panel=document.createElement('div');
- panel.style.cssText='background:white;color:#222;border:1px solid #ddd;border-radius:8px;padding:8px;font:14px Arial;margin:4px 0';
- panel.innerHTML=`
-   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-     <button type="button" data-action="toggle">Edit layout</button>
-     <span data-role="hint">Arrange labels and statistics before export.</span>
-   </div>
-   <div data-role="controls" hidden style="margin-top:8px">
-     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-       <label>Object <select data-role="object" style="max-width:230px"></select></label>
-       <button type="button" data-action="smaller">−</button>
-       <label>Size <input type="number" data-role="size" min="25" max="200" step="5" value="100" style="width:65px"> %</label>
-       <button type="button" data-action="larger">+</button>
-       <button type="button" data-action="original-size">100%</button>
-       <button type="button" data-action="undo">Undo</button>
-       <button type="button" data-action="reset">Reset all</button>
-     </div>
-   </div>`;
- gd.insertAdjacentElement('beforebegin',panel);
- const exportPanel=document.createElement('div');
- exportPanel.style.cssText='padding:10px;background:white;color:#222;font:14px Arial;display:flex;gap:8px;align-items:center;flex-wrap:wrap';
- exportPanel.innerHTML=`<b>Export edited figure</b>
-   <label>PNG resolution <select data-role="resolution"><option value="1">1×</option><option value="2" selected>2×</option><option value="3">3×</option><option value="4">4×</option></select></label>
-   <button type="button" data-action="png">Download edited PNG</button><span data-role="status" role="status"></span>`;
- gd.insertAdjacentElement('afterend',exportPanel);
- for(const p of [panel,exportPanel])p.querySelectorAll('button,select,input').forEach(el=>{
-   el.style.cssText+=';font:inherit;border:1px solid #aaa;border-radius:6px;padding:6px 9px;background:white;color:#222;';
- });
- const control=k=>panel.querySelector('[data-role="'+k+'"]');
- const action=k=>panel.querySelector('[data-action="'+k+'"]');
- const hint=control('hint'), list=control('object'), size=control('size');
- let objects=new Map(),history=[],selected=null,editing=false,busy=false,rebuilding=false,drag=null;
- const clean=s=>String(s||'').split(/<br\s*\/?\s*>/i)[0].replace(/<[^>]*>/g,'').trim();
- const style=document.createElement('style');
- style.textContent=`
-   .cantor-editing [data-cantor-editable]{pointer-events:bounding-box!important;cursor:grab!important;touch-action:none}
-   .cantor-editing [data-cantor-editable] *{pointer-events:auto!important}
-   .cantor-editing [data-cantor-editable]:hover,.cantor-editing [data-cantor-selected]{filter:drop-shadow(0 0 1.3px #2684ff)}
- `;
- document.head.appendChild(style);
-
- // Register graphical elements only
- function collect(){
-   objects=new Map();history=[];selected=null;list.replaceChildren();
-   const add=(id,obj)=>{
-     obj.state={x:obj.original.x,y:obj.original.y,scale:100};
-     objects.set(id,obj);
-     const o=document.createElement('option');o.value=id;o.textContent=obj.label;list.appendChild(o);
-   };
-   (gd._fullLayout.annotations||[]).forEach((a,i)=>{
-     if(!a.text||a.visible===false)return;
-     // Observation arrow tips stay fixed; only pixel offsets are editable.
-     const arrow=a.showarrow&&a.axref==='pixel'&&a.ayref==='pixel';
-     if(a.showarrow&&!arrow)return;
-     add('a'+i,{type:arrow?'arrow':'annotation',index:i,label:clean(a.text)+(a.xref==='x2'?' (inset)':''),
-       xref:a.xref,yref:a.yref,original:{x:arrow?a.ax:a.x,y:arrow?a.ay:a.y,font:a.font.size,
-       width:a.width||null,text:a.text,borderpad:a.borderpad,borderwidth:a.borderwidth}});
-   });
-   gd._fullData.forEach((t,i)=>{
-     if(t.meta==='subgroup_abbreviation'&&t.mode==='text'&&t.x?.length===1&&t.y?.length===1){
-       add('t'+i,{type:'text',index:i,uid:t.uid,label:'Subgroup: '+(t.legendgroup||clean(t.text?.[0]))+(t.xaxis==='x2'?' (inset)':''),
-         xref:t.xaxis||'x',yref:t.yaxis||'y',original:{x:t.x[0],y:t.y[0],font:t.textfont.size}});
-     }
-     if(t.marker?.showscale&&t.marker.colorbar){
-       const c=t.marker.colorbar;
-       add('c'+i,{type:'colorbar',index:i,uid:t.uid,label:'Color scale',original:{x:c.x,y:c.y,
-         font:c.tickfont.size,title:c.title?.font?.size,len:c.len,thickness:c.thickness,
-         lenmode:c.lenmode,thicknessmode:c.thicknessmode}});
-     }
-   });
-   selected=objects.keys().next().value||null;refresh();
- }
- function tag(){
-   gd.querySelectorAll('[data-cantor-editable]').forEach(n=>{
-     n.removeAttribute('data-cantor-editable');n.removeAttribute('data-cantor-selected');
-   });
-   if(!editing||rebuilding)return;
-   for(const [id,obj] of objects){
-     let node;
-     if(obj.type==='annotation'||obj.type==='arrow'){
-       node=gd.querySelector('g.annotation[data-index="'+obj.index+'"]');
-       if(obj.type==='arrow')node=node?.querySelector('g.annotation-text-g');
-     }else if(obj.type==='text'){
-       node=gd.querySelector('g.trace'+CSS.escape(obj.uid||'')+' g.textpoint');
-     }else if(obj.type==='colorbar'){
-       node=gd.querySelector('g.colorbar.cb'+CSS.escape(obj.uid||''))||gd.querySelector('g.colorbar');
-     }
-     if(node){node.setAttribute('data-cantor-editable',id);if(id===selected)node.setAttribute('data-cantor-selected','1');}
-   }
- }
- function refresh(){
-   list.value=selected||'';size.value=selected?objects.get(selected).state.scale:100;
-   const locked=busy||rebuilding||!editing;
-   for(const k of ['smaller','larger','original-size'])action(k).disabled=locked||!selected;
-   size.disabled=locked||!selected;list.disabled=locked;
-   action('undo').disabled=locked||!history.length;
-   action('reset').disabled=locked;action('toggle').disabled=busy||rebuilding;
-   tag();
- }
- function select(id){selected=objects.has(id)?id:null;refresh();}
- list.onchange=()=>select(list.value);
- gd.on('plotly_afterplot',tag);
-
- // Apply changes to labels, never to measurements
- async function apply(id,state){
-   const obj=objects.get(id),o=obj.original,s=state.scale/100;
-   const font=n=>Math.max(1,n*s);
-   if(obj.type==='annotation'||obj.type==='arrow'){
-     const p='annotations['+obj.index+'].',u={};
-     u[p+(obj.type==='arrow'?'ax':'x')]=state.x;
-     u[p+(obj.type==='arrow'?'ay':'y')]=state.y;
-     u[p+'font.size']=font(o.font);
-     if(o.width!==null)u[p+'width']=o.width*s;
-     if(o.borderpad!=null)u[p+'borderpad']=o.borderpad*s;
-     if(o.borderwidth!=null)u[p+'borderwidth']=o.borderwidth*s;
-     u[p+'text']=o.text.replace(/font-size:\s*([\d.]+)px/gi,(_,n)=>'font-size:'+font(Number(n))+'px');
-     await Plotly.relayout(gd,u);
-   }else if(obj.type==='text'){
-     await Plotly.restyle(gd,{'x':[[state.x]],'y':[[state.y]],'textfont.size':font(o.font)},[obj.index]);
-   }else{
-     const u={'marker.colorbar.x':state.x,'marker.colorbar.y':state.y,
-       'marker.colorbar.tickfont.size':font(o.font),
-       'marker.colorbar.len':o.lenmode==='fraction'?Math.min(1,o.len*s):o.len*s,
-       'marker.colorbar.thickness':o.thicknessmode==='fraction'?Math.min(1,o.thickness*s):o.thickness*s};
-     if(o.title!=null)u['marker.colorbar.title.font.size']=font(o.title);
-     await Plotly.restyle(gd,u,[obj.index]);
-   }
-   obj.state={...state};
- }
- async function change(id,next,remember=true){
-   if(busy||rebuilding||!objects.has(id))return;
-   const before={...objects.get(id).state};
-   if(before.x===next.x&&before.y===next.y&&before.scale===next.scale)return;
-   busy=true;refresh();
-   try{
-     await apply(id,next);if(remember)history.push([id,before]);
-     hint.textContent=objects.get(id).label+' updated.';
-   }catch(e){try{await apply(id,before)}catch(_){}hint.textContent='Layout update failed: '+e.message;}
-   finally{busy=false;refresh();}
- }
- function resize(v){
-   if(!editing||busy||rebuilding||!selected)return;
-   const n=Math.max(25,Math.min(200,Number(v)||100));size.value=n;
-   change(selected,{...objects.get(selected).state,scale:n});
- }
- size.onchange=()=>resize(size.value);
- action('smaller').onclick=()=>resize(objects.get(selected).state.scale-5);
- action('larger').onclick=()=>resize(objects.get(selected).state.scale+5);
- action('original-size').onclick=()=>resize(100);
- action('toggle').onclick=()=>{
-   editing=!editing;gd.classList.toggle('cantor-editing',editing);
-   control('controls').hidden=!editing;
-   action('toggle').textContent=editing?'Finish editing':'Edit layout';
-   hint.textContent=editing?'Click and drag an object, or adjust its size. Data points remain fixed.':'Arrange labels and statistics before export.';
-   refresh();
- };
- action('undo').onclick=async()=>{
-   if(busy||rebuilding||!history.length)return;
-   const [id,old]=history.pop();select(id);await change(id,old,false);
- };
- async function restore(){
-   for(const [id,obj] of objects){
-     const o=obj.original,s=obj.state;
-     if(s.x!==o.x||s.y!==o.y||s.scale!==100)await apply(id,{x:o.x,y:o.y,scale:100});
-   }
-   history=[];
- }
- action('reset').onclick=async()=>{
-   if(busy||rebuilding)return;
-   busy=true;refresh();
-   try{await restore();hint.textContent='Original layout restored.'}
-   catch(e){hint.textContent='Reset failed: '+e.message}
-   finally{busy=false;refresh();}
- };
-
- // SVG drag preview, then update Plotly
- const point=(e,inv)=>new DOMPoint(e.clientX,e.clientY).matrixTransform(inv);
- gd.addEventListener('pointerdown',e=>{
-   if(!editing||busy||rebuilding||drag||e.button!==0)return;
-   const node=e.target.closest('[data-cantor-editable]');
-   if(!node||!gd.contains(node))return;
-   const id=node.getAttribute('data-cantor-editable');
-   if(!objects.has(id))return;
-   const matrix=node.parentNode.getScreenCTM(),root=node.ownerSVGElement.getScreenCTM();
-   if(!matrix||!root)return;
-   e.preventDefault();e.stopImmediatePropagation();select(id);
-   const inv=matrix.inverse(),rootInv=root.inverse();
-   drag={id,node,inv,rootInv,start:point(e,inv),rootStart:point(e,rootInv),pointer:e.pointerId,
-     before:{...objects.get(id).state},transform:node.getAttribute('transform'),dx:0,dy:0};
-   gd.setPointerCapture(e.pointerId);
- },true);
- gd.addEventListener('pointermove',e=>{
-   if(!drag||drag.pointer!==e.pointerId)return;
-   e.preventDefault();e.stopImmediatePropagation();
-   const p=point(e,drag.inv),q=point(e,drag.rootInv);
-   drag.dx=q.x-drag.rootStart.x;drag.dy=q.y-drag.rootStart.y;
-   drag.node.setAttribute('transform','translate('+(p.x-drag.start.x)+' '+(p.y-drag.start.y)+') '+(drag.transform||''));
- },true);
- function axisDelta(ref,axis,delta){
-   const fl=gd._fullLayout;
-   if(ref==='paper')return delta/(axis==='x'?fl._size.w:fl._size.h);
-   const a=fl[axis+'axis'+String(ref||axis).slice(1)];
-   return a?delta*(a.range[1]-a.range[0])/a._length:0;
- }
- function endDrag(e,cancel=false){
-   if(!drag||drag.pointer!==e.pointerId)return;
-   e.preventDefault();e.stopImmediatePropagation();const d=drag;drag=null;
-   if(d.transform===null)d.node.removeAttribute('transform');else d.node.setAttribute('transform',d.transform);
-   if(gd.hasPointerCapture(e.pointerId))gd.releasePointerCapture(e.pointerId);
-   if(cancel||Math.abs(d.dx)+Math.abs(d.dy)<2)return;
-   const obj=objects.get(d.id);let x=d.before.x,y=d.before.y;
-   if(obj.type==='arrow'){x+=d.dx;y+=d.dy;}
-   else if(obj.type==='colorbar'){x+=axisDelta('paper','x',d.dx);y+=axisDelta('paper','y',-d.dy);}
-   else{x+=axisDelta(obj.xref,'x',d.dx);y+=axisDelta(obj.yref,'y',-d.dy);}
-   change(d.id,{...d.before,x,y});
- }
- gd.addEventListener('pointerup',e=>endDrag(e),true);
- gd.addEventListener('pointercancel',e=>endDrag(e,true),true);
- gd.addEventListener('click',e=>{
-   if(editing&&e.target.closest('[data-cantor-editable]')){e.preventDefault();e.stopImmediatePropagation();}
- },true);
-
- // Clear edits before rebuilding an inset
- gd._cantorEditor={
-   beforeInset:async()=>{
-     while(busy)await new Promise(r=>setTimeout(r,25));
-     rebuilding=true;refresh();
-     try{await restore()}catch(e){hint.textContent='Layout reset failed: '+e.message;}
-   },
-   afterInset:()=>{
-     rebuilding=false;collect();
-     hint.textContent='Inset updated. Layout edits can now be made.';
-   }
- };
- const png=exportPanel.querySelector('[data-action="png"]');
- const status=exportPanel.querySelector('[data-role="status"]');
- png.onclick=async()=>{
-   if(busy||rebuilding||drag){status.textContent='Finish the layout update first.';return;}
-   png.disabled=true;status.textContent='Preparing PNG…';
-   try{
-     await Plotly.downloadImage(gd,{format:'png',filename:'cantor_grid_edited',
-       width:gd._fullLayout.width,height:gd._fullLayout.height,
-       scale:Number(exportPanel.querySelector('[data-role="resolution"]').value)});
-     status.textContent='';
-   }catch(e){status.textContent='PNG export failed: '+e.message;}
-   finally{png.disabled=false;}
- };
- collect();
-})();
-"""
-
-if not show_zoom_inset and not enable_layout_editor:
+if not show_zoom_inset:
     st.plotly_chart(fig, use_container_width=True)
-elif not show_zoom_inset:
-    html = fig.to_html(full_html=False, include_plotlyjs=True, post_script=layout_editor_js,
-                       config=dict(responsive=True, displaylogo=False))
-    html = '<style>body{margin:0} .plotly-graph-div{width:100%!important}</style>' + html
-    components.html(html, height=int(PLOT_HEIGHT)+180, scrolling=True)
-    st.caption("Use Download edited PNG above to export layout changes.")
 else:
     c1, c2, c3 = st.columns(3)
     inset_width = c1.slider("Inset width (%)", 15, 50, 38)
@@ -2997,7 +2734,7 @@ else:
  const gd = document.getElementById('{plot_id}');
  const opt = __OPTIONS__;
  const baseShapes = JSON.parse(JSON.stringify(gd.layout.shapes || []));
- const baseData = gd.data.map(t=>t.meta==="subgroup_abbreviation" ? {...t,x:Array.from(t.x),y:Array.from(t.y),textfont:{...t.textfont}} : t);
+ const baseData = gd.data.slice();
  const baseAnnotations = JSON.parse(JSON.stringify(gd.layout.annotations || []));
  const baseCount = baseData.length;
  const xr = gd.layout.xaxis.range.slice(), yr = gd.layout.yaxis.range.slice();
@@ -3098,7 +2835,6 @@ else:
  async function render(r) {
    if(busy) return; busy=true;
    try {
-     if(gd._cantorEditor) await gd._cantorEditor.beforeInset();
      if(gd.data.length>baseCount) await Plotly.deleteTraces(gd,Array.from({length:gd.data.length-baseCount},(_,i)=>baseCount+i));
      current=r;
      if(!r){await Plotly.relayout(gd,{shapes:baseShapes,annotations:baseAnnotations,xaxis2:null,yaxis2:null,dragmode:'drawrect'});return;}
@@ -3122,10 +2858,7 @@ else:
      const copies=[{type:'scatter',mode:'none',x:[r.x0,r.x1,r.x1,r.x0,r.x0],y:[r.y0,r.y0,r.y1,r.y1,r.y0],fill:'toself',fillcolor:'white',hoverinfo:'skip',showlegend:false,xaxis:'x2',yaxis:'y2'}];
      for(const t of baseData){if(t.meta!=="observation_marker" && !intersects(t,r))continue;const c={...t,xaxis:'x2',yaxis:'y2',showlegend:false};delete c.uid; if(c.marker)c.marker={...c.marker,showscale:false}; copies.push(c);}
      await Plotly.addTraces(gd,copies);
-   } finally {
-     busy=false;
-     if(gd._cantorEditor) gd._cantorEditor.afterInset();
-   }
+   } finally {busy=false;}
  }
  gd.on('plotly_relayout',function(e){
    if(busy)return;
@@ -3139,16 +2872,12 @@ else:
 })();
 """.replace("__OPTIONS__", inset_options)
     fig.update_layout(dragmode="drawrect", newshape=dict(line=dict(color="black", width=3.5), fillcolor="rgba(0,0,0,0)"))
-    browser_scripts = inset_js + ("\n" + layout_editor_js if enable_layout_editor else "")
-    html = fig.to_html(full_html=False, include_plotlyjs=True, post_script=browser_scripts,
+    html = fig.to_html(full_html=False, include_plotlyjs=True, post_script=inset_js,
                        config=dict(responsive=True, displaylogo=False, modeBarButtonsToAdd=["drawrect", "eraseshape"]))
     # Fit the original figure to the iframe width while preserving its aspect ratio.
     html = '<style>body{margin:0} .plotly-graph-div{width:100%!important}</style>' + html
-    components.html(html, height=int(PLOT_HEIGHT)+(240 if enable_layout_editor else 65), scrolling=True)
-    if enable_layout_editor:
-        st.caption("Draw the inset first, then edit the layout. Redrawing or resetting the inset restores the original layout. Use Download edited PNG above to include the changes and inset.")
-    else:
-        st.caption("The regular PNG download below exports the overview only. Use the browser button above to include the inset.")
+    components.html(html, height=int(PLOT_HEIGHT)+65, scrolling=True)
+    st.caption("The regular PNG download below exports the overview only. Use the browser button above to include the inset.")
 
 
 
