@@ -2712,102 +2712,250 @@ fig.update_layout(
 )
 
 
-# Native Streamlit selection and one server-side figure for display/export.
-import copy
+# Interactive inset is rendered entirely in the browser, without Streamlit reruns.
+import streamlit.components.v1 as components
+import json
+import hashlib
+import tempfile
+from plotly.offline import get_plotlyjs
 
-def build_zoom_figure(base, region, iw, ih, connections, legend_right, ticks, grid_name):
-    out = go.Figure(base)
-    x0,x1,y0,y1 = region
-    xr,yr = base.layout.xaxis.range,base.layout.yaxis.range
-    px=lambda x:(x-xr[0])/(xr[1]-xr[0])
-    py=lambda y:(y-yr[0])/(yr[1]-yr[0])
-    left=min(.94-iw,max(.30,legend_right+.035)); right=left+iw
-    top=.94; bottom=top-ih
-    X=lambda p:xr[0]+p*(xr[1]-xr[0])
-    Y=lambda p:yr[0]+p*(yr[1]-yr[0])
-    shapes=[]
-    for obj in base.layout.shapes:
-        sh=obj.to_plotly_json()
-        if sh.get('name')!=grid_name:
-            shapes.append(sh); continue
-        horizontal=sh['y0']==sh['y1']; v='x' if horizontal else 'y'
-        lo,hi=sh[v+'0'],sh[v+'1']; fixed=sh['y0'] if horizontal else sh['x0']
-        cut=(X(left),X(right)) if horizontal else (Y(bottom),Y(top))
-        span=(Y(bottom),Y(top)) if horizontal else (X(left),X(right))
-        if span[0]<=fixed<=span[1]:
-            for a,b in [(lo,min(hi,cut[0])),(max(lo,cut[1]),hi)]:
-                if b>a: shapes.append(dict(sh,**{v+'0':a,v+'1':b}))
-        else: shapes.append(sh)
-        if (y0<fixed<y1 if horizontal else x0<fixed<x1):
-            shapes.append(dict(sh,xref='x2',yref='y2',line=dict(color='rgba(0,0,0,0.40)',width=1.7,dash='dash'),**{v+'0':x0 if horizontal else y0,v+'1':x1 if horizontal else y1}))
-    shapes.append(dict(type='rect',xref='x',yref='y',x0=x0,x1=x1,y0=y0,y1=y1,line=dict(color='black',width=3.5),fillcolor='rgba(0,0,0,0)'))
-    if connections:
-        for x,p in [(x0,left),(x1,right)]:
-            shapes.append(dict(type='line',xref='paper',yref='paper',x0=px(x),y0=py(y1),x1=p,y1=bottom,line=dict(color='#333333',width=1.5)))
-    ts=[v for v in ticks if x0<=v[0]<=x1]
-    stride=max(1,math.ceil(len(ts)/max(2,int((base.layout.width-100)*iw/45))))
-    ts=ts[::stride]
-    axis=dict(fixedrange=True,showgrid=False,zeroline=False,showline=True,mirror=True,linecolor='black',linewidth=3,ticks='outside')
-    out.update_layout(xaxis2=dict(axis,domain=[left,right],range=[x0,x1],anchor='y2',tickvals=[v[0] for v in ts],ticktext=[v[1] for v in ts],tickfont=dict(size=17)),yaxis2=dict(axis,domain=[bottom,top],range=[y0,y1],anchor='x2',tick0=0,dtick=5,tickfont=dict(size=11)))
-    out.add_trace(go.Scatter(x=[x0,x1,x1,x0,x0],y=[y0,y0,y1,y1,y0],mode='none',fill='toself',fillcolor='white',hoverinfo='skip',showlegend=False,xaxis='x2',yaxis='y2'))
-    for t in base.data:
-        xs=[float(v) for v in (t.x if t.x is not None else []) if v is not None and np.isfinite(v)]
-        ys=[float(v) for v in (t.y if t.y is not None else []) if v is not None and np.isfinite(v)]
-        if t.meta!='observation_marker' and not (xs and ys and max(xs)>=x0 and min(xs)<=x1 and max(ys)>=y0 and min(ys)<=y1): continue
-        c=t.to_plotly_json(); c.pop('uid',None); c.update(xaxis='x2',yaxis='y2',showlegend=False)
-        if 'marker' in c:
-            m=c['marker']; m['showscale']=False
-            if t.meta=='observation_marker':
-                m['size']=float(m['size'])*1.6
-                if 'line' in m: m['line']['width']=float(m['line'].get('width',0))*1.6
-        out.add_trace(go.Scatter(**c))
-    annotations=[]
-    for obj in base.layout.annotations:
-        a=obj.to_plotly_json()
-        if not (a.get('showarrow') and a.get('xref')=='x' and a.get('yref')=='y'):
-            annotations.append(a); continue
-        if not (left<=px(a['x'])<=right and bottom<=py(a['y'])<=top): annotations.append(a)
-        if x0<=a['x']<=x1 and y0<=a['y']<=y1:
-            b=dict(a,xref='x2',yref='y2',arrowsize=a['arrowsize']*1.15,standoff=(a['standoff']-5)*1.6+5)
-            # Point labels toward the interior near the inset edges.
-            if (a['x']-x0)/(x1-x0)<.2: b.update(ax=abs(a['ax']) or 30,xanchor='left')
-            elif (a['x']-x0)/(x1-x0)>.8: b.update(ax=-abs(a['ax']) or -30,xanchor='right')
-            if (a['y']-y0)/(y1-y0)<.2: b['ay']=-abs(a['ay'])
-            elif (a['y']-y0)/(y1-y0)>.8: b['ay']=abs(a['ay'])
-            annotations.append(b)
-    out.layout.shapes=shapes; out.layout.annotations=annotations
-    return out
-
+export_figure = fig
+export_ready = True
 show_zoom_inset = st.checkbox("Enable interactive zoom inset", value=False)
 if not show_zoom_inset:
+    st.session_state.pop("cantor_inset_snapshot", None)
     st.plotly_chart(fig, use_container_width=True)
 else:
-    c1,c2,c3=st.columns(3)
-    inset_width=c1.slider("Inset width (%)",15,50,38)
-    inset_height=c2.slider("Inset height (%)",15,50,38)
-    inset_connections=c3.checkbox("Show connecting lines",value=True)
-    st.caption("Select a rectangle using Box Select in the overview, or adjust the zoom bounds manually. Export the final figure below.")
-    with st.expander("Select zoom region",expanded=True):
-        selector=go.Figure(fig)
-        selector.update_layout(dragmode='select')
-        # A transparent selectable grid ensures that empty regions can be selected.
-        gx,gy=np.meshgrid(np.linspace(0,5050,102),np.linspace(0,100,51))
-        selector.add_trace(go.Scatter(x=gx.ravel(),y=gy.ravel(),mode='markers',marker=dict(size=2,opacity=0),hoverinfo='skip',showlegend=False))
-        event=st.plotly_chart(selector,use_container_width=True,key='cantor_zoom_selector',on_select='rerun',selection_mode='box')
-        boxes=event.selection.get('box',[])
-        if boxes:
-            box=boxes[-1]
-            if len(box.get('x',[]))==2 and len(box.get('y',[]))==2:
-                region=tuple(sorted(map(float,box['x'])))+tuple(sorted(map(float,box['y'])))
-                if region!=st.session_state.get('_cantor_last_box'):
-                    st.session_state['_cantor_last_box']=region
-                    st.session_state['_cantor_zoom_x']=tuple(max(-30.,min(5070.,v)) for v in region[:2])
-                    st.session_state['_cantor_zoom_y']=tuple(max(0.,min(100.,v)) for v in region[2:])
-        xx=st.slider('Zoom X range',-30.,5070.,(850.,1800.),step=1.,key='_cantor_zoom_x')
-        yy=st.slider('Zoom Y range',0.,100.,(0.,12.),step=.1,key='_cantor_zoom_y')
-    if xx[1]>xx[0] and yy[1]>yy[0]:
-        fig=build_zoom_figure(fig,(*xx,*yy),inset_width/100,inset_height/100,inset_connections,legend_x1,AB_GRID_TICKS,REFERENCE_GRID_NAME)
-    st.plotly_chart(fig,use_container_width=True,key='cantor_final_zoom')
+    c1, c2, c3 = st.columns(3)
+    inset_width = c1.slider("Inset width (%)", 15, 50, 38)
+    inset_height = c2.slider("Inset height (%)", 15, 50, 38)
+    inset_connections = c3.checkbox("Show connecting lines", value=True)
+    st.caption("Use Draw rectangle in the toolbar and drag over a region. Draw again to replace it. Reset inset removes it. Use Export figure below to download the current diagram.")
+    inset_options = json.dumps(dict(width=inset_width/100, height=inset_height/100,
+                                    connections=inset_connections, legendRight=legend_x1,
+                                    abTicks=AB_GRID_TICKS, gridName=REFERENCE_GRID_NAME,
+                                    exportWidth=int(PLOT_WIDTH), exportHeight=int(PLOT_HEIGHT)))
+    inset_js = r"""
+(function() {
+ const gd = document.getElementById('{plot_id}');
+ const opt = __OPTIONS__;
+ const baseShapes = JSON.parse(JSON.stringify(gd.layout.shapes || []));
+ const baseData = gd.data.slice();
+ const baseAnnotations = JSON.parse(JSON.stringify(gd.layout.annotations || []));
+ const baseCount = baseData.length;
+ const xr = gd.layout.xaxis.range.slice(), yr = gd.layout.yaxis.range.slice();
+ let busy = false;
+ let current = null;
+ const bar = document.createElement('div');
+ bar.style.cssText = 'display:flex;gap:12px;padding:5px;font:14px Arial';
+ gd.parentNode.insertBefore(bar, gd);
+ function button(label, fn) { const b=document.createElement('button'); b.textContent=label; b.onclick=fn; bar.appendChild(b); }
+ button('Draw rectangle', () => Plotly.relayout(gd,{dragmode:'drawrect'}));
+ button('Reset inset', () => render(null));
+ const status=document.createElement('span');
+ status.setAttribute('role','status');
+ bar.appendChild(status);
+ function publish(){
+   status.textContent='';
+   window.parent.postMessage({isStreamlitMessage:true,type:'streamlit:setComponentValue',dataType:'json',value:{signature:signature,rect:current,figure:JSON.stringify({data:gd.data,layout:gd.layout})}},'*');
+ }
+ function intersects(t,r) {
+   if (!t.x || !t.y || !t.x.length || !t.y.length) return false;
+   // Colorbar-only traces have no finite coordinates; sample halos must be copied.
+   const xs=Array.from(t.x).filter(Number.isFinite), ys=Array.from(t.y).filter(Number.isFinite);
+   return xs.length && ys.length && Math.max(...xs)>=r.x0 && Math.min(...xs)<=r.x1 && Math.max(...ys)>=r.y0 && Math.min(...ys)<=r.y1;
+ }
+ function paperX(x){return (x-xr[0])/(xr[1]-xr[0]);}
+ function paperY(y){return (y-yr[0])/(yr[1]-yr[0]);}
+ // Recalculate labels in actual display pixels whenever an inset is drawn.
+ const canvas=document.createElement('canvas'), ctx=canvas.getContext('2d');
+ function positionLabels(r,left,right,bottom,top){
+   const sz=gd._fullLayout._size, W=sz.w,H=sz.h;
+   const inset=[left*W,(1-top)*H,right*W,(1-bottom)*H];
+   const fixed=baseAnnotations.filter(a=>!(a.showarrow&&a.xref==='x'&&a.yref==='y'));
+   const samples=baseAnnotations.filter(a=>a.showarrow&&a.xref==='x'&&a.yref==='y');
+   const legend=gd.querySelector('.annotation[data-index="'+(baseAnnotations.length-1)+'"]');
+   const plotRect=gd.getBoundingClientRect();
+   const blocked=[inset.map((v,i)=>v+(i<2?-8:8))];
+   if(legend){const q=legend.getBoundingClientRect();blocked.push([q.left-plotRect.left-sz.l-5,q.top-plotRect.top-sz.t-5,q.right-plotRect.left-sz.l+5,q.bottom-plotRect.top-sz.t+5]);}
+   const inside=a=>a.x>=r.x0&&a.x<=r.x1&&a.y>=r.y0&&a.y<=r.y1;
+   const main=a=>[paperX(a.x)*W,(1-paperY(a.y))*H];
+   const zoom=a=>[inset[0]+(a.x-r.x0)/(r.x1-r.x0)*(inset[2]-inset[0]),inset[3]-(a.y-r.y0)/(r.y1-r.y0)*(inset[3]-inset[1])];
+   const area=(a,b)=>Math.max(0,Math.min(a[2],b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[3],b[3])-Math.max(a[1],b[1]));
+   function crosses(p,q,b){let lo=0,hi=1;for(let i=0;i<2;i++){let d=q[i]-p[i];if(Math.abs(d)<1e-9){if(p[i]<b[i]||p[i]>b[i+2])return false;}else{let u=(b[i]-p[i])/d,v=(b[i+2]-p[i])/d;lo=Math.max(lo,Math.min(u,v));hi=Math.min(hi,Math.max(u,v));if(lo>hi)return false;}}return true;}
+   function arrange(items,project,bounds,obstacles,axis){
+     const pts=items.map(project), placed=[], arrows=[], out=[];
+     const order=items.map((a,i)=>i).sort((i,j)=>String(items[j].text).length-String(items[i].text).length);
+     for(const i of order){const a=items[i],p=pts[i];
+       if(obstacles.some(b=>p[0]>=b[0]&&p[0]<=b[2]&&p[1]>=b[1]&&p[1]<=b[3]))continue;
+       const fs=a.font?.size||14;ctx.font=fs+'px Arial';
+       const el=document.createElement('textarea');el.innerHTML=a.text;
+       const w=ctx.measureText(el.value).width+12,h=fs*1.5+8;
+       const length=Math.max(15,Math.abs(a.ax||a.ay||30));let best=null;
+       for(const scale of [0.65,1,1.35,1.8,2.4,3.2,4.5])for(let k=0;k<16;k++){
+         const angle=k*Math.PI/8,dx=Math.cos(angle),dy=Math.sin(angle);
+         const ax=dx*length*scale,ay=dy*length*scale;
+         const anchor=dx>0.25?'left':dx<-.25?'right':'center';
+         const cx=p[0]+ax+(anchor==='left'?w/2:anchor==='right'?-w/2:0),cy=p[1]+ay;
+         const b=[cx-w/2,cy-h/2,cx+w/2,cy+h/2],q=[p[0]+ax,p[1]+ay];
+         if(b[0]<bounds[0]+3||b[1]<bounds[1]+3||b[2]>bounds[2]-3||b[3]>bounds[3]-3)continue;
+         if(obstacles.some(o=>area(b,o)>0||crosses(p,q,o)))continue;
+         let score=scale*10+Math.abs(scale-1)*15;
+         for(const o of placed)score+=area(b,o)*100+(crosses(p,q,o)?5000:0);
+         for(const v of pts)if(v!==p&&v[0]>=b[0]-7&&v[0]<=b[2]+7&&v[1]>=b[1]-7&&v[1]<=b[3]+7)score+=100000;
+         for(const line of arrows)if(crosses(line[0],line[1],b))score+=5000;
+         if(!best||score<best.score)best={score,b,q,ax,ay,anchor};
+       }
+       // If no safe location exists, keep the marker visible and omit its label.
+       if(!best)continue;
+       placed.push(best.b);arrows.push([p,best.q]);out.push({...a,xref:axis==='main'?'x':'x2',yref:axis==='main'?'y':'y2',ax:best.ax,ay:best.ay,xanchor:best.anchor,yanchor:'middle',arrowsize:axis==='zoom'?a.arrowsize*1.15:a.arrowsize,standoff:axis==='zoom'?(a.standoff-5)*1.6+5:a.standoff});
+     }return out;
+   }
+   return fixed.concat(arrange(samples,main,[0,0,W,H],blocked,'main'),arrange(samples.filter(inside),zoom,inset,[],'zoom'));
+ }
+ // Clip overview reference lines around the inset footprint, expressed
+ // in main-axis coordinates. Build a separate, stronger inset grid.
+ function referenceShapes(r,left,right,bottom,top){
+   const X=p=>xr[0]+p*(xr[1]-xr[0]);
+   const Y=p=>yr[0]+p*(yr[1]-yr[0]);
+   const ix0=X(left),ix1=X(right),iy0=Y(bottom),iy1=Y(top);
+   const out=[];
+   const insetLine={color:'rgba(0,0,0,0.40)',width:1.7,dash:'dash'};
+   for(const sh of baseShapes){
+     if(sh.name!==opt.gridName){out.push(sh);continue;}
+     const horizontal=sh.y0===sh.y1;
+     const variable=horizontal?'x':'y';
+     const lo=sh[variable+'0'],hi=sh[variable+'1'];
+     const cut=horizontal?[ix0,ix1]:[iy0,iy1];
+     const fixed=horizontal?sh.y0:sh.x0;
+     const span=horizontal?[iy0,iy1]:[ix0,ix1];
+     if(fixed>=span[0]&&fixed<=span[1]){
+       for(const [a,b] of [[lo,Math.min(hi,cut[0])],[Math.max(lo,cut[1]),hi]]){
+         if(b>a)out.push({...sh,[variable+'0']:a,[variable+'1']:b});
+       }
+     }else out.push(sh);
+     // Rebuild from the original, uncut line positions, not the
+     // overview fragments. Restrict every line to the selected region.
+     if(horizontal && fixed>r.y0 && fixed<r.y1){
+       out.push({...sh,xref:'x2',yref:'y2',x0:r.x0,x1:r.x1,line:insetLine});
+     }else if(!horizontal && fixed>r.x0 && fixed<r.x1){
+       out.push({...sh,xref:'x2',yref:'y2',y0:r.y0,y1:r.y1,line:insetLine});
+     }
+   }
+   return out;
+ }
+ async function render(r) {
+   if(busy) return; busy=true;
+   try {
+     if(gd.data.length>baseCount) await Plotly.deleteTraces(gd,Array.from({length:gd.data.length-baseCount},(_,i)=>baseCount+i));
+     current=r;
+     if(!r){await Plotly.relayout(gd,{shapes:baseShapes,annotations:baseAnnotations,xaxis2:null,yaxis2:null,dragmode:'drawrect'});publish();return;}
+     const left=Math.min(0.94-opt.width,Math.max(0.30,opt.legendRight+0.035));
+     const right=left+opt.width, top=0.94, bottom=top-opt.height;
+     const shapes=referenceShapes(r,left,right,bottom,top);
+     const line={color:'#333333',width:1.5};
+     shapes.push({type:'rect',xref:'x',yref:'y',...r,line:{color:'black',width:3.5},fillcolor:'rgba(0,0,0,0)',editable:false});
+     if(opt.connections){
+       shapes.push({type:'line',xref:'paper',yref:'paper',x0:paperX(r.x0),y0:paperY(r.y1),x1:left,y1:bottom,line});
+       shapes.push({type:'line',xref:'paper',yref:'paper',x0:paperX(r.x1),y0:paperY(r.y1),x1:right,y1:bottom,line});
+     }
+     // Use the real AB centres for inset ticks. Thin labels only when
+     // necessary for readability; all grid lines remain visible.
+     const allTicks=opt.abTicks.filter(v=>v[0]>=r.x0&&v[0]<=r.x1);
+     const maxLabels=Math.max(2,Math.floor(gd._fullLayout._size.w*opt.width/45));
+     const stride=Math.max(1,Math.ceil(allTicks.length/maxLabels));
+     const ticks=allTicks.filter((v,i)=>i%stride===0);
+     const annotations=positionLabels(r,left,right,bottom,top);
+     await Plotly.relayout(gd,{shapes,annotations,xaxis2:{domain:[left,right],range:[r.x0,r.x1],anchor:'y2',fixedrange:true,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'black',linewidth:3,tickvals:ticks.map(v=>v[0]),ticktext:ticks.map(v=>v[1]),tickfont:{size:17},ticks:'outside'},yaxis2:{domain:[bottom,top],range:[r.y0,r.y1],anchor:'x2',fixedrange:true,tick0:0,dtick:5,showgrid:false,zeroline:false,showline:true,mirror:true,linecolor:'black',linewidth:3,tickfont:{size:11},ticks:'outside'},dragmode:'drawrect'});
+     const copies=[{type:'scatter',mode:'none',x:[r.x0,r.x1,r.x1,r.x0,r.x0],y:[r.y0,r.y0,r.y1,r.y1,r.y0],fill:'toself',fillcolor:'white',hoverinfo:'skip',showlegend:false,xaxis:'x2',yaxis:'y2'}];
+          for(const t of baseData){
+         if(t.meta !== "observation_marker" && !intersects(t,r))
+             continue;
+
+         const c = {
+             ...t,
+             xaxis:'x2',
+             yaxis:'y2',
+             showlegend:false
+         };
+
+         delete c.uid;
+
+         if(c.marker){
+             c.marker = {...c.marker, showscale:false};
+
+             if(t.meta === "observation_marker"){
+                 c.marker.size = t.marker.size * 1.6;
+
+                 if(c.marker.line){
+                     c.marker.line = {
+                         ...c.marker.line,
+                         width: (c.marker.line.width || 0) * 1.6
+                     };
+                 }
+             }
+         }
+
+         copies.push(c);
+     }
+
+     await Plotly.addTraces(gd,copies);
+     publish();
+
+   } finally {busy=false;}
+ }
+ gd.on('plotly_relayout',function(e){
+   if(busy)return;
+   if(!Object.keys(e).some(k=>k==='shapes'||k.startsWith('shapes[')))return;
+   const ss=gd.layout.shapes||[];
+   const sh=Array.from(ss).reverse().find(s=>s.type==='rect'&&s.editable!==false&&(!s.xref||s.xref==='x')&&(!s.yref||s.yref==='y'));
+   if(!sh)return;
+   const r={x0:Math.min(+sh.x0,+sh.x1),x1:Math.max(+sh.x0,+sh.x1),y0:Math.min(+sh.y0,+sh.y1),y1:Math.max(+sh.y0,+sh.y1)};
+   if(r.x1-r.x0>0.01&&r.y1-r.y0>0.01)render(r).catch(err=>{current=null;status.textContent='Inset rendering failed: '+(err?.message||String(err));console.error(err);});
+ });
+ if(initialRect) render(initialRect).catch(err=>{status.textContent=String(err);});
+})();
+"""
+    fig.update_layout(dragmode="drawrect", newshape=dict(line=dict(color="black", width=3.5), fillcolor="rgba(0,0,0,0)"))
+    # A real Streamlit component can return the rendered Plotly figure to Python.
+    # The static component is generated locally, so no additional repository files are needed.
+    component_source = r"""<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font:14px Arial}#plot{width:100%}</style><script src="plotly.min.js"></script></head><body><div id="root"></div><script>
+let activeSignature=null;
+window.addEventListener('message',async event=>{
+ if(event.source!==window.parent || event.data.type!=='streamlit:render')return;
+ const args=event.data.args;
+ if(activeSignature===args.signature)return;
+ activeSignature=args.signature;
+ const signature=args.signature, initialRect=args.initial_rect;
+ const root=document.getElementById('root');root.replaceChildren();
+ const gd=document.createElement('div');gd.id='plot';root.appendChild(gd);
+ const spec=JSON.parse(args.figure), opt=JSON.parse(args.options);
+ await Plotly.newPlot(gd,spec.data,spec.layout,{responsive:true,displaylogo:false,modeBarButtonsToAdd:['drawrect','eraseshape']});
+ window.parent.postMessage({isStreamlitMessage:true,type:'streamlit:setFrameHeight',height:args.height+65},'*');
+ __INSET_SCRIPT__
+});
+window.parent.postMessage({isStreamlitMessage:true,type:'streamlit:componentReady',apiVersion:1},'*');
+</script></body></html>""".replace('__INSET_SCRIPT__', inset_js.replace(" const gd = document.getElementById('{plot_id}');", "").replace(' const opt = __OPTIONS__;', ''))
+    component_dir = Path(tempfile.gettempdir()) / ('cantor_inset_' + hashlib.sha256(component_source.encode()).hexdigest()[:16])
+    component_dir.mkdir(exist_ok=True)
+    (component_dir / 'index.html').write_text(component_source, encoding='utf-8')
+    if not (component_dir / 'plotly.min.js').exists():
+        (component_dir / 'plotly.min.js').write_text(get_plotlyjs(), encoding='utf-8')
+    inset_component = components.declare_component('cantor_interactive_inset', path=str(component_dir))
+    figure_json = fig.to_json()
+    signature = hashlib.sha256((figure_json + inset_options).encode()).hexdigest()
+    previous = st.session_state.get('cantor_inset_snapshot') or {}
+    result = inset_component(figure=figure_json, options=inset_options, signature=signature,
+                             initial_rect=previous.get('rect') if previous.get('signature') == signature else None,
+                             height=int(PLOT_HEIGHT), key='cantor_inset_component', default=None)
+    if isinstance(result, dict) and result.get('signature') == signature:
+        st.session_state['cantor_inset_snapshot'] = result
+        if result.get('rect') and result.get('figure'):
+            export_figure = go.Figure(json.loads(result['figure']))
+    elif previous.get('signature') == signature and previous.get('rect') and previous.get('figure'):
+        export_figure = go.Figure(json.loads(previous['figure']))
+    st.caption('Draw or reset the inset, then use the central PNG download below.')
+
 
 
 # ========================================================
@@ -2826,10 +2974,10 @@ try:
     # Bind this run's figure and dimensions, not mutable global variables.
     streamlit_version = tuple(int(part) for part in package_version("streamlit").split(".")[:2])
     if streamlit_version >= (1, 52):
-        png_data = partial(export_overview_png, fig, PLOT_WIDTH, PLOT_HEIGHT)
+        png_data = partial(export_overview_png, export_figure, PLOT_WIDTH, PLOT_HEIGHT)
     else:
         # Backwards compatibility for older installations.
-        png_data = export_overview_png(fig, PLOT_WIDTH, PLOT_HEIGHT)
+        png_data = export_overview_png(export_figure, PLOT_WIDTH, PLOT_HEIGHT)
     st.download_button(
         label="Download PNG",
         data=png_data,
