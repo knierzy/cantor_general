@@ -2748,6 +2748,11 @@ else:
  button('Reset inset', () => render(null));
  const status=document.createElement('span');
  status.setAttribute('role','status');
+ const saveLink=document.createElement('a');
+ saveLink.textContent='Save PNG file';
+ saveLink.download='cantor_grid_inset.png';
+ saveLink.style.display='none';
+ let pngUrl=null;
  let exporting=false;
  button('Download PNG with inset', async () => {
    if(exporting)return;
@@ -2756,14 +2761,20 @@ else:
    exporting=true; busy=true;
    const buttons=Array.from(bar.querySelectorAll('button'));
    buttons.forEach(b=>b.disabled=true);
+   saveLink.style.display='none';
+   if(pngUrl){URL.revokeObjectURL(pngUrl);pngUrl=null;}
    status.textContent='Preparing PNG…';
    try {
      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
      // Preserve the actual displayed layout and label positions; scale uniformly.
      const width=gd._fullLayout.width, height=gd._fullLayout.height;
      const scale=Math.max(2,opt.exportWidth/width,opt.exportHeight/height);
-     await Plotly.downloadImage(gd,{format:'png',filename:'cantor_grid_inset',width,height,scale});
-     status.textContent='PNG export completed.';
+     const dataUrl=await Plotly.toImage(gd,{format:'png',width,height,scale});
+     const blob=await (await fetch(dataUrl)).blob();
+     pngUrl=URL.createObjectURL(blob);
+     saveLink.href=pngUrl;
+     saveLink.style.display='inline-block';
+     status.textContent='PNG ready. Click Save PNG file to download.';
    } catch(err) {
      console.error('Inset PNG export failed',err);
      status.textContent='PNG export failed: '+(err?.message||String(err));
@@ -2772,6 +2783,7 @@ else:
    }
  });
  bar.appendChild(status);
+ bar.appendChild(saveLink);
  function intersects(t,r) {
    if (!t.x || !t.y || !t.x.length || !t.y.length) return false;
    // Colorbar-only traces have no finite coordinates; sample halos must be copied.
