@@ -2597,8 +2597,8 @@ if has_samples and show_locality_labels:
         placed.append(box)
         sample_annotations.append(dict(x=x,y=y,xref="x",yref="y",ax=ax,ay=ay,
             axref="pixel",ayref="pixel",text=escape(label),showarrow=True,
-            arrowhead=2,arrowsize=1.6,arrowwidth=1,arrowcolor="black",
-            standoff=outer_black_size/2+2,xanchor="left" if dx>0 else "right" if dx<0 else "center",
+            arrowhead=2,arrowsize=1.9,arrowwidth=1,arrowcolor="black",
+            standoff=outer_black_size/2+5,xanchor="left" if dx>0 else "right" if dx<0 else "center",
             font=dict(size=locality_label_size,color="black",family="Arial"),
             bgcolor="rgba(255,255,255,0.75)",borderpad=2))
 
@@ -2796,7 +2796,7 @@ else:
        }
        // If no safe location exists, keep the marker visible and omit its label.
        if(!best)continue;
-       placed.push(best.b);arrows.push([p,best.q]);out.push({...a,xref:axis==='main'?'x':'x2',yref:axis==='main'?'y':'y2',ax:best.ax,ay:best.ay,xanchor:best.anchor,yanchor:'middle'});
+       placed.push(best.b);arrows.push([p,best.q]);out.push({...a,xref:axis==='main'?'x':'x2',yref:axis==='main'?'y':'y2',ax:best.ax,ay:best.ay,xanchor:best.anchor,yanchor:'middle',arrowsize:axis==='zoom'?a.arrowsize*1.15:a.arrowsize,standoff:axis==='zoom'?(a.standoff-5)*1.6+5:a.standoff});
      }return out;
    }
    return fixed.concat(arrange(samples,main,[0,0,W,H],blocked,'main'),arrange(samples.filter(inside),zoom,inset,[],'zoom'));
@@ -2873,12 +2873,12 @@ else:
              c.marker = {...c.marker, showscale:false};
 
              if(t.meta === "observation_marker"){
-                 c.marker.size = t.marker.size * 1.5;
+                 c.marker.size = t.marker.size * 1.6;
 
                  if(c.marker.line){
                      c.marker.line = {
                          ...c.marker.line,
-                         width: (c.marker.line.width || 0) * 1.5
+                         width: (c.marker.line.width || 0) * 1.6
                      };
                  }
              }
