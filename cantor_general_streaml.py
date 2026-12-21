@@ -2748,7 +2748,7 @@ else:
  let current = null;
  const bar = document.createElement('div');
  bar.style.cssText = 'display:flex;gap:12px;padding:5px;font:14px Arial';
- gd.parentNode.insertBefore(bar, gd);
+ gd.parentNode.parentNode.insertBefore(bar, gd.parentNode);
  function button(label, fn) { const b=document.createElement('button'); b.textContent=label; b.onclick=fn; bar.appendChild(b); }
  button('Draw rectangle', () => Plotly.relayout(gd,{dragmode:'drawrect'}));
  button('Reset inset', () => render(null));
@@ -2919,7 +2919,7 @@ else:
     fig.update_layout(dragmode="drawrect", newshape=dict(line=dict(color="black", width=3.5), fillcolor="rgba(0,0,0,0)"))
     # A real Streamlit component can return the rendered Plotly figure to Python.
     # The static component is generated locally, so no additional repository files are needed.
-    component_source = r"""<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font:14px Arial}#plot{width:100%}</style><script src="plotly.min.js"></script></head><body><div id="root"></div><script>
+    component_source = r"""<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:100%;overflow-x:hidden;font:14px Arial}#plot-scroll{width:100%;max-width:100%;overflow-x:scroll;overflow-y:hidden;box-sizing:border-box}#plot{flex:none}</style><script src="plotly.min.js"></script></head><body><div id="root"></div><script>
 let activeSignature=null;
 window.addEventListener('message',async event=>{
  if(event.source!==window.parent || event.data.type!=='streamlit:render')return;
@@ -2928,10 +2928,11 @@ window.addEventListener('message',async event=>{
  activeSignature=args.signature;
  const signature=args.signature, initialRect=args.initial_rect;
  const root=document.getElementById('root');root.replaceChildren();
- const gd=document.createElement('div');gd.id='plot';root.appendChild(gd);
  const spec=JSON.parse(args.figure), opt=JSON.parse(args.options);
- await Plotly.newPlot(gd,spec.data,spec.layout,{responsive:true,displaylogo:false,modeBarButtonsToAdd:['drawrect','eraseshape']});
- window.parent.postMessage({isStreamlitMessage:true,type:'streamlit:setFrameHeight',height:args.height+65},'*');
+ const scroll=document.createElement('div');scroll.id='plot-scroll';root.appendChild(scroll);
+ const gd=document.createElement('div');gd.id='plot';gd.style.width=spec.layout.width+'px';scroll.appendChild(gd);
+ await Plotly.newPlot(gd,spec.data,spec.layout,{responsive:false,displaylogo:false,modeBarButtonsToAdd:['drawrect','eraseshape']});
+ window.parent.postMessage({isStreamlitMessage:true,type:'streamlit:setFrameHeight',height:args.height+90},'*');
  __INSET_SCRIPT__
 });
 window.parent.postMessage({isStreamlitMessage:true,type:'streamlit:componentReady',apiVersion:1},'*');
