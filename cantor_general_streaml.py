@@ -2746,7 +2746,32 @@ else:
  function button(label, fn) { const b=document.createElement('button'); b.textContent=label; b.onclick=fn; bar.appendChild(b); }
  button('Draw rectangle', () => Plotly.relayout(gd,{dragmode:'drawrect'}));
  button('Reset inset', () => render(null));
- button('Download PNG with inset', () => Plotly.downloadImage(gd,{format:'png',filename:'cantor_grid_inset',width:gd._fullLayout.width,height:gd._fullLayout.height,scale:2}));
+ const status=document.createElement('span');
+ status.setAttribute('role','status');
+ let exporting=false;
+ button('Download PNG with inset', async () => {
+   if(exporting)return;
+   if(busy){status.textContent='Please wait until the inset is ready, then retry.';return;}
+   if(!current){status.textContent='Draw a zoom rectangle first.';return;}
+   exporting=true; busy=true;
+   const buttons=Array.from(bar.querySelectorAll('button'));
+   buttons.forEach(b=>b.disabled=true);
+   status.textContent='Preparing PNG…';
+   try {
+     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+     // Preserve the actual displayed layout and label positions; scale uniformly.
+     const width=gd._fullLayout.width, height=gd._fullLayout.height;
+     const scale=Math.max(2,opt.exportWidth/width,opt.exportHeight/height);
+     await Plotly.downloadImage(gd,{format:'png',filename:'cantor_grid_inset',width,height,scale});
+     status.textContent='PNG export completed.';
+   } catch(err) {
+     console.error('Inset PNG export failed',err);
+     status.textContent='PNG export failed: '+(err?.message||String(err));
+   } finally {
+     busy=false; exporting=false; buttons.forEach(b=>b.disabled=false);
+   }
+ });
+ bar.appendChild(status);
  function intersects(t,r) {
    if (!t.x || !t.y || !t.x.length || !t.y.length) return false;
    // Colorbar-only traces have no finite coordinates; sample halos must be copied.
@@ -2898,7 +2923,7 @@ else:
    const sh=Array.from(ss).reverse().find(s=>s.type==='rect'&&s.editable!==false&&(!s.xref||s.xref==='x')&&(!s.yref||s.yref==='y'));
    if(!sh)return;
    const r={x0:Math.min(+sh.x0,+sh.x1),x1:Math.max(+sh.x0,+sh.x1),y0:Math.min(+sh.y0,+sh.y1),y1:Math.max(+sh.y0,+sh.y1)};
-   if(r.x1-r.x0>0.01&&r.y1-r.y0>0.01)render(r);
+   if(r.x1-r.x0>0.01&&r.y1-r.y0>0.01)render(r).catch(err=>{current=null;status.textContent='Inset rendering failed: '+(err?.message||String(err));console.error(err);});
  });
 })();
 """.replace("__OPTIONS__", inset_options)
