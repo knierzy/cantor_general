@@ -14,9 +14,7 @@ import math
 from functools import partial
 from importlib.metadata import version as package_version
 
-# ------------------------------------------------------------
 # Find Chromium / Chrome for Kaleido PNG export
-# ------------------------------------------------------------
 chromium_path = (
     shutil.which("chromium")
     or shutil.which("chromium-browser")
@@ -48,6 +46,9 @@ with st.expander("Example datasets", expanded=True):
         "classification functionalities of the Cantor Diagram app."
     )
     example_files = [
+        ("testdata_raw_synthetic.xlsx",
+         "Download example raw data (.xlsx)",
+         "Synthetic raw data for automatic normalization and subgroup range generation."),
         ("ranges_clay_mineral_subgroups_.xlsx",
          "Download example subgroup ranges (.xlsx)",
          "Clay mineral assemblages from 13 compositional subgroups."),
@@ -71,12 +72,11 @@ with st.expander("Example datasets", expanded=True):
         st.caption(description)
     st.info(
         "Upload the downloaded files in the corresponding data input sections below. "
-        "For this example, define A = Smectite, B = Illite, "
-        "C = Kaolinite and D = Chlorite."
+        "For the clay mineral example, define A = Smectite, B = Illite, "
+        "C = Kaolinite and D = Chlorite. For the synthetic raw data, use A, B, C and D."
     )
 
-# Bounded, session-local cache. Exact input keys are used rather than sampled
-# DataFrame hashes, so scientific results are never reused for changed data.
+# Session-local cache with exact input keys.
 def memo_current(name, key, compute):
     state_key = "_cantor_performance_" + name
     current = st.session_state.get(state_key)
@@ -93,9 +93,7 @@ def read_excel_cached(uploaded_file, slot):
                         lambda: pd.read_excel(BytesIO(data))).copy(deep=True)
 
 
-# ============================================================
 # Core Cantor-grid geometry
-# ============================================================
 
 RECTANGLES = [
     (0, 100, "AB99"), (100, 99, "AB98"), (199, 98, "AB97"), (297, 97, "AB96"), (394, 96, "AB95"),
@@ -234,8 +232,7 @@ def build_gray_cantor_grid_traces(grid_opacity=1.0):
 
 
 def add_gray_cantor_grid(fig, grid_opacity=1.0):
-    # Preserve every original trace, its order, styling and coordinates.
-    # Reuse the prebuilt grid only when its opacity is unchanged.
+    # Reuse grid traces when opacity is unchanged.
     traces = memo_current("gray_grid", grid_opacity,
                           lambda: build_gray_cantor_grid_traces(grid_opacity))
     fig.add_traces(traces)
@@ -343,11 +340,7 @@ def add_subgroup_fields(fig, subgroup_results, hull_width=1.0, subfield_width=1.
 
         color = (color_map or {}).get(sg["name"], SUBGROUP_COLORS[idx % len(SUBGROUP_COLORS)])
 
-        # Subgroup rectangles use the exact color assigned by the active
-        # color scale. The fill is translucent so the Cantor grid remains
-        # visible; the rectangle boundary uses the SAME color with higher
-        # opacity, making it appear slightly more intense without adding
-        # any black/dark contour.
+        # Use translucent subgroup colors with stronger matching outlines.
         fill = rgba_with_alpha(color, fill_opacity)
         # Preserve visible boundaries while softening them with the fill.
         boundary_opacity = 0.35 + (fill_opacity - 0.05) / 0.90 * 0.60
@@ -403,8 +396,7 @@ def add_subgroup_fields(fig, subgroup_results, hull_width=1.0, subfield_width=1.
             )
             first_trace = False
 
-        # Thin outer boundary around the complete subgroup:
-        # convex hull of all generated/scattered subfield positions.
+        # Outer convex hull of subgroup positions.
         hull = convex_hull_2d(pts[["x", "y"]].to_numpy())
         if len(hull) >= 3:
             hull_x = [p[0] for p in hull] + [hull[0][0]]
@@ -533,9 +525,7 @@ def add_overlap_hatching(
         for sg in valid
     }
 
-    # --------------------------------------------------------
     # Pairwise subgroup comparison
-    # --------------------------------------------------------
     for i in range(len(valid)):
         for j in range(i + 1, len(valid)):
 
@@ -564,9 +554,7 @@ def add_overlap_hatching(
                 if x1 <= x0 or y1 <= y0:
                     continue
 
-                # ------------------------------------------------
                 # Overlap: alternating colored/white outline
-                # ------------------------------------------------
                 segment_length = 0.5
                 colors = [outline_color, "white"]
 
@@ -698,8 +686,7 @@ def subgroup_statistics_from_generated(subgroup_results):
         else:
             sigma = np.zeros(4, dtype=float)
 
-        # Same practical safeguard as in the garnet application:
-        # avoid singular/infinite weighting for extremely narrow ranges.
+        # Minimum SD prevents singular weighting.
         sigma = np.where(np.isfinite(sigma), sigma, 0.0)
         sigma = np.clip(sigma, 0.5, None)
 
@@ -818,8 +805,7 @@ def pooled_diagonal_mahalanobis_distance(mu_i, mu_j, sigma_i, sigma_j):
     return float(np.sqrt(np.sum(((mu_i - mu_j) / pooled_sigma) ** 2)))
 
 
-# Adaptive distance color scale: 64% of color variation is concentrated
-# in the densest interval spanning 10% of the observed distance range.
+# Adaptive scale: 64% of colors within the densest 10% interval.
 FOCUS_WINDOW_FRACTION = 0.10
 FOCUS_COLOR_FRACTION = 0.64
 
@@ -853,8 +839,7 @@ def adaptive_distance_colorscale(base_scale, distances):
     right = left + width
     a, b = left / maximum, right / maximum
     if a <= 1e-9 or b >= 1 - 1e-9:
-        # One-sided interval: distribute the remaining color variation
-        # over the only available outside segment.
+        # Distribute remaining colors outside the interval.
         if a <= 1e-9:
             knots = [(0.0, 0.0), (b, FOCUS_COLOR_FRACTION), (1.0, 1.0)]
         else:
@@ -866,8 +851,7 @@ def adaptive_distance_colorscale(base_scale, distances):
         knots = [(0.0, 0.0), (a, left_share),
                  (b, left_share + FOCUS_COLOR_FRACTION), (1.0, 1.0)]
 
-    # Plotly interpolates color stops; densely sample the transformed base
-    # palette to preserve its appearance, including non-linear gradients.
+    # Densely sample the palette to preserve nonlinear gradients.
     xs = np.unique(np.r_[np.linspace(0, 1, 257),
                          [k[0] for k in knots]])
     xp, fp = zip(*knots)
@@ -1145,9 +1129,7 @@ def classify_by_ranges(row, subgroup_defs):
     return ", ".join(hits) if hits else "Unclassified"
 
 
-# ============================================================
 # 1. Parameter names
-# ============================================================
 
 st.header("1. Define parameter names")
 
@@ -1173,9 +1155,7 @@ if len(set(labels)) != 4:
     st.stop()
 
 
-# ============================================================
 # 2. Subgroup definition
-# ============================================================
 
 st.header("2. Define subgroup fields")
 
@@ -1183,7 +1163,11 @@ definition_mode = st.radio(
     "Subgroup definition mode",
     ["Manual input", "Upload Excel file (ranges)", "Upload Excel file (raw data)"],
     index=1,
-    horizontal=True
+    horizontal=True,
+    format_func=lambda mode: {
+        "Upload Excel file (ranges)": "Upload Excel file (ranges: ranges_clay_mineral_subgroups_.xlsx)",
+        "Upload Excel file (raw data)": "Upload Excel file (raw data: testdata_raw_synthetic.xlsx)",
+    }.get(mode, mode)
 )
 
 subgroup_defs = []
@@ -1318,7 +1302,7 @@ The letters A–D refer to the parameter names defined above.
             else:
                 sg_df = sg_df[required_cols].copy()
 
-                # Vollständig leere Subgruppen-Zeilen ignorieren
+                # Skip empty subgroup rows.
                 sg_df = sg_df.dropna(subset=["Subgroup"])
 
                 numeric_cols = required_cols[1:]
@@ -1447,9 +1431,7 @@ if definition_mode == "Upload Excel file (raw data)":
             subgroup_defs = []
             st.error(f"Could not process subgroup raw data: {exc}")
 
-# ============================================================
 # 3. Generate subgroup fields automatically
-# ============================================================
 
 st.header("3. Generate subgroup fields")
 
@@ -1497,9 +1479,7 @@ if generated_subgroups:
 else:
     st.info("Define at least one valid subgroup field above.")
 
-# ============================================================
 # 4. Optional sample points
-# ============================================================
 
 st.header("4. Optional sample points")
 
@@ -1507,6 +1487,7 @@ sample_mode = st.radio(
     "Sample point input",
     ["No sample points", "Manual input", "Upload Excel file"],
     horizontal=True,
+    format_func=lambda mode: "Upload Excel file (example_datapoints_.xlsx)" if mode == "Upload Excel file" else mode,
     help=(
         "Sample points are optional. Choose 'No sample points' to display only "
         "the Cantor grid and subgroup fields."
@@ -1602,9 +1583,7 @@ or:
             st.error(str(exc))
             df = None
 
-# ============================================================
 # 5. Plot settings
-# ============================================================
 
 st.header("5. Plot settings")
 
@@ -1734,10 +1713,7 @@ overlap_outline_width = st.slider(
     disabled=not show_overlap_hatching,
 )
 
-# Multivariate distance metric. The recommended default depends on the task:
-# - without samples: Aitchison for subgroup-to-reference comparison
-# - with samples: diagonal Mahalanobis for assignment to differently dispersed fields
-# Multivariate distance metric – same selection in both modes
+# Default: Aitchison without samples; diagonal Mahalanobis with samples.
 metric_options = ["Mahalanobis", "Aitchison", "Log-Euclidean"]
 
 distance_metric = st.selectbox(
@@ -1804,9 +1780,7 @@ selected_reference_name = (
 )
 
 
-# ============================================================
 # 6. Plot
-# ============================================================
 
 # Sample-based classification is only calculated when sample points are present.
 has_samples = df is not None and not df.empty
@@ -1906,15 +1880,13 @@ with plot_col2:
     )
 
 
-# Exact pairwise and higher-order overlap of generated integer compositions.
-# Percentages use the number of valid compositions in each participating subgroup.
+# Exact overlap of generated integer compositions; percentages per subgroup.
 subgroup_field_overlaps = memo_current(
     "overlaps", subgroup_key,
     lambda: calculate_subgroup_field_overlaps(generated_subgroups)
 )
 
-# Compact in-figure summary: count distinct subgroups involved in overlap,
-# and number of overlapping pairs. Higher-order intersections are not additional pairs.
+# Count overlapping subgroups and distinct pairs.
 overlap_pairs = [o for o in subgroup_field_overlaps if o["Order"] == 2]
 overlapping_names = set(name for o in overlap_pairs for name in o["Names"])
 overlap_summary_text = (
@@ -1958,8 +1930,7 @@ def adaptive_statistics_box_width(entries, plot_width, scale=1.0):
     return min(0.90, max(0.12, desired_px / available_px))
 
 
-# Automatically show the current Streamlit A/B/C/D assignments in the plot.
-# Escape HTML because Plotly annotations support HTML-like formatting.
+# Show current parameter assignments with HTML escaping.
 parameter_mapping_plain = (
     f"A = {labels[0]}    B = {labels[1]} | "
     f"C = {labels[2]}    D = {labels[3]}"
@@ -1976,8 +1947,7 @@ overlap_fs = max(15, int(26 * legend_scale))
 parameter_mapping_height_px = 2 * parameter_mapping_fs * 1.45 + 18 * legend_scale
 
 if has_samples:
-    # Dynamic statistics-box sizing.
-    # Height grows with subgroup count, while the user can scale the whole box.
+    # Scale statistics box with subgroup count.
     n_subgroups = max(len(summary_df), 1)
     title_fs = int(40 * legend_scale)
     method_fs = int(23 * legend_scale)
@@ -1986,17 +1956,13 @@ if has_samples:
     group_fs = int(31 * legend_scale)
     count_fs = int(26 * legend_scale)
 
-    # Dynamic vertical statistics-box size.
-    # Calculate the required height in PIXELS from the actual font sizes and
-    # convert it to Plotly paper coordinates. This keeps the rectangle around
-    # the complete legend even when the plot height or legend scale changes.
+    # Convert required pixel height to paper coordinates.
 
     title_line_px = title_fs * 1.35
     method_line_px = method_fs * 1.45
     locality_line_px = locality_fs * 1.35 if first_locality is not None else 0
 
-    # Each subgroup row must accommodate the large coloured square as well as
-    # the group/count text. A little extra spacing prevents glyphs touching.
+    # Allow space for subgroup symbols and text.
     subgroup_line_px = max(
         square_fs * 1.10,
         group_fs * 1.40,
@@ -2191,9 +2157,7 @@ fig = go.Figure()
 # Background first
 add_gray_cantor_grid(fig, grid_opacity=cantor_grid_opacity)
 
-# Reference grid lines: same styling as the Pettijohn Cantor diagram.
-# One vertical line at the centre of each AB rectangle, independent of
-# the sparser overview axis labels.
+# Vertical reference line at each AB slice center.
 REFERENCE_GRID_NAME = "cantor_reference_grid"
 AB_GRID_TICKS = [(left + width / 2, label) for left, width, label in RECTANGLES]
 grid_x_max = RECTANGLES[-1][0] + RECTANGLES[-1][1]
@@ -2240,9 +2204,7 @@ if show_subgroups and generated_subgroups:
             if pts.empty:
                 continue
 
-            # Start from the centroid, then shift the abbreviation slightly
-            # toward the upper-left part of the subgroup field. This reduces
-            # collisions with sample points, which often lie near the centroid.
+            # Shift labels upper-left to reduce sample overlap.
             x_min = float(pts["x"].min())
             x_max = float(pts["x"].max())
             y_min = float(pts["y"].min())
@@ -2253,20 +2215,14 @@ if show_subgroups and generated_subgroups:
 
             label_x = float(pts["x"].mean()) - 0.08 * x_span
 
-            # Dynamic vertical placement: move the abbreviation toward the upper
-            # part of the subgroup field so it is less likely to overlap sample
-            # points near the centroid. The displacement scales with field height,
-            # but is limited so labels remain visually attached to their subgroup.
+            # Scale vertical label offset with field height.
             y_offset = float(np.clip(0.20 * y_span, 0.8, 2.5))
             label_y = float(pts["y"].mean()) + y_offset
 
-            # Prefer the upper part of the field. For very shallow subgroups the
-            # label may sit only slightly above the field (max. 0.6 y-units), which
-            # improves readability without making the assignment ambiguous.
+            # Allow up to 0.6 y-units above shallow fields.
             label_y = max(label_y, y_min + 0.72 * y_span)
 
-            # Keep horizontal placement safely within the subgroup. Vertically,
-            # allow only a very small excursion beyond the upper edge.
+            # Keep labels near subgroup boundaries.
             label_x = min(max(label_x, x_min + 0.10 * x_span), x_max - 0.10 * x_span)
             label_y = min(max(label_y, y_min + 0.10 * y_span), y_max + 0.60)
 
@@ -2274,9 +2230,7 @@ if show_subgroups and generated_subgroups:
             letters = "".join(ch for ch in str(sg["name"]) if ch.isalpha())
             short_label = (letters[:2] if len(letters) >= 2 else letters).upper()
 
-            # Use a text trace instead of a layout annotation.
-            # The statistics box later replaces layout.annotations, which
-            # previously removed these subgroup labels.
+            # Use text traces to preserve labels when annotations change.
             fig.add_trace(
                 go.Scatter(
                     x=[label_x],
@@ -2348,9 +2302,7 @@ if (not has_samples) and reference_subgroup is not None and subgroup_reference_d
         )
     )
 
-    # Vertical title beside the subgroup-distance colorbar.
-    # Using an annotation instead of colorbar.title gives precise control
-    # over rotation and spacing, avoiding overlap with tick labels.
+    # Use annotation for precise colorbar title placement.
     fig.add_annotation(
         x=1.082,
         y=0.5,
@@ -2366,9 +2318,7 @@ if (not has_samples) and reference_subgroup is not None and subgroup_reference_d
     )
 
 if has_samples:
-    # Uploaded samples
-    # The outer halo/colorbar represents the selected multivariate
-    # classification distance of each sample to its assigned subgroup.
+    # Sample halo represents classification distance.
     sample_distances = pd.to_numeric(
         df[classification_distance_column], errors="coerce"
     ).astype(float)
@@ -2404,11 +2354,7 @@ if has_samples:
         )
     ]
 
-    # ========================================================
-    # Layered sample markers
-    # Outer ring = selected multivariate distance to assigned subgroup
-    # Inner core = nearest subgroup from the minimum selected classification distance
-    # ========================================================
+    # Layered markers: distance halo and nearest-subgroup core.
 
     subgroup_color_map = {
         sg["name"]: SUBGROUP_COLORS[i % len(SUBGROUP_COLORS)]
@@ -2424,9 +2370,7 @@ if has_samples:
     outer_black_size = point_size + 10
     color_ring_size = point_size + 8
 
-    # Larger inner subgroup core; no white separator ring.
-    # This makes the categorical subgroup color visually dominant while
-    # retaining a clearly visible continuous-value halo around it.
+    # Larger subgroup core without white separator.
     inner_core_size = max(3, color_ring_size * 0.60)
     center_dot_size = max(2.5, point_size * 0.22)
 
@@ -2498,8 +2442,7 @@ if has_samples:
         )
     )
 
-    # 4) Subgroup abbreviations on the topmost plot layer.
-    # Draw these AFTER the sample markers so the labels remain visible.
+    # Draw subgroup abbreviations above sample markers.
     if show_subgroup_labels and show_subgroups:
         for sg in [g for g in generated_subgroups if not g["points"].empty]:
             pts = sg["points"]
@@ -2514,20 +2457,14 @@ if has_samples:
 
             label_x = float(pts["x"].mean()) - 0.08 * x_span
 
-            # Dynamic vertical placement: move the abbreviation toward the upper
-            # part of the subgroup field so it is less likely to overlap sample
-            # points near the centroid. The displacement scales with field height,
-            # but is limited so labels remain visually attached to their subgroup.
+            # Scale vertical label offset with field height.
             y_offset = float(np.clip(0.20 * y_span, 0.8, 2.5))
             label_y = float(pts["y"].mean()) + y_offset
 
-            # Prefer the upper part of the field. For very shallow subgroups the
-            # label may sit only slightly above the field (max. 0.6 y-units), which
-            # improves readability without making the assignment ambiguous.
+            # Allow up to 0.6 y-units above shallow fields.
             label_y = max(label_y, y_min + 0.72 * y_span)
 
-            # Keep horizontal placement safely within the subgroup. Vertically,
-            # allow only a very small excursion beyond the upper edge.
+            # Keep labels near subgroup boundaries.
             label_x = min(max(label_x, x_min + 0.10 * x_span), x_max - 0.10 * x_span)
             label_y = min(max(label_y, y_min + 0.10 * y_span), y_max + 0.60)
 
@@ -2609,9 +2546,7 @@ ticktext = [
     for ab in X_LABELS.values()
 ]
 
-# Layout aligned more closely with the original garnet application.
-# In particular, do not draw a heavy bottom x-axis line; instead use
-# explicit top and left frame lines, as in the garnet plot.
+# Garnet-style layout with explicit top and left frame lines.
 
 x_axis_title, y_axis_title, x_axis_title_size, y_axis_title_size = build_dynamic_axis_titles(labels)
 
@@ -2681,13 +2616,9 @@ fig.add_shape(
     layer="above"
 )
 
-# ========================================================
 # IN-PLOT STATISTICS / SUBGROUP BOX
-# ========================================================
 
-# Plotly automatically sizes the annotation background to its rendered HTML text.
-# Unlike a separately positioned shape, the border follows the text when
-# Streamlit resizes the chart to the available browser width.
+# Annotation background follows text during resizing.
 fig.update_layout(
     annotations=sample_annotations + [
         dict(
@@ -2917,8 +2848,7 @@ else:
 })();
 """
     fig.update_layout(dragmode="drawrect", newshape=dict(line=dict(color="black", width=3.5), fillcolor="rgba(0,0,0,0)"))
-    # A real Streamlit component can return the rendered Plotly figure to Python.
-    # The static component is generated locally, so no additional repository files are needed.
+    # Local Streamlit component returns rendered figure.
     component_source = r"""<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:100%;overflow-x:hidden;font:14px Arial}#plot-scroll{width:100%;max-width:100%;overflow-x:scroll;overflow-y:hidden;box-sizing:border-box}#plot{flex:none}</style><script src="plotly.min.js"></script></head><body><div id="root"></div><script>
 let activeSignature=null;
 window.addEventListener('message',async event=>{
@@ -2959,9 +2889,7 @@ window.parent.postMessage({isStreamlitMessage:true,type:'streamlit:componentRead
 
 
 
-# ========================================================
 # Export figure — same dimensions as the displayed figure
-# ========================================================
 
 st.subheader("Export figure")
 
@@ -2971,8 +2899,7 @@ def export_overview_png(figure, width, height):
 
 
 try:
-    # Since Streamlit 1.52 the download data can be generated on demand.
-    # Bind this run's figure and dimensions, not mutable global variables.
+    # Bind current figure and dimensions for on-demand download.
     streamlit_version = tuple(int(part) for part in package_version("streamlit").split(".")[:2])
     if streamlit_version >= (1, 52):
         png_data = partial(export_overview_png, export_figure, PLOT_WIDTH, PLOT_HEIGHT)
@@ -2994,9 +2921,7 @@ except Exception as exc:
     )
 
 
-# ========================================================
 # Export detailed compositional subgroup overlap statistics
-# ========================================================
 st.subheader("Export subgroup overlap statistics")
 st.caption(
     "Overlap is calculated from exact shared integer compositions generated from "
@@ -3109,9 +3034,7 @@ except Exception as exc:
 
 
 if has_samples:
-    # ========================================================
     # Statistical classification output
-    # ========================================================
     st.subheader("Distance-based subgroup classification")
 
     st.caption(
