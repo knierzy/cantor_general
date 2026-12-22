@@ -4,7 +4,6 @@ from io import BytesIO
 from pathlib import Path
 import os
 import shutil
-
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -21,25 +20,17 @@ chromium_path = (
     or shutil.which("google-chrome")
     or shutil.which("google-chrome-stable")
 )
-
 if chromium_path:
     os.environ["BROWSER_PATH"] = chromium_path
-
-
 st.set_page_config(layout="wide", page_title="Cantor Diagram")
-
 st.title("Cantor Diagram – Four-Parameter Compositional Visualization")
 st.caption("")
-
-
-
 st.caption(
     "Define four compositional parameters, create subgroup fields from parameter ranges, "
     "and optionally add sample points manually or from Excel."
 )
 # Example workbooks bundled with the GitHub repository.
 examples_dir = Path(__file__).resolve().parent / "examples"
-
 with st.expander("Example datasets", expanded=True):
     st.write(
         "Download the example Excel files to explore the visualization and "
@@ -85,16 +76,13 @@ def memo_current(name, key, compute):
         st.session_state[state_key] = current
     return current[1]
 
-
 def read_excel_cached(uploaded_file, slot):
     data = uploaded_file.getvalue()
     # Return a copy: callers clean, rename or normalize the imported data.
     return memo_current("excel_" + slot, data,
                         lambda: pd.read_excel(BytesIO(data))).copy(deep=True)
 
-
 # Core Cantor-grid geometry
-
 RECTANGLES = [
     (0, 100, "AB99"), (100, 99, "AB98"), (199, 98, "AB97"), (297, 97, "AB96"), (394, 96, "AB95"),
     (490, 95, "AB94"), (585, 94, "AB93"), (679, 93, "AB92"), (772, 92, "AB91"), (864, 91, "AB90"),
@@ -117,7 +105,6 @@ RECTANGLES = [
     (4995, 10, "AB9"), (5005, 9, "AB8"), (5014, 8, "AB7"), (5022, 7, "AB6"), (5029, 6, "AB5"),
     (5035, 5, "AB4"), (5040, 4, "AB3"), (5044, 3, "AB2"), (5047, 2, "AB1")
 ]
-
 X_LABELS = {
     50: "AB99", 440: "AB95", 915: "AB90", 1350: "AB85",
     1760: "AB80", 2158: "AB75", 2540: "AB70",
@@ -125,24 +112,20 @@ X_LABELS = {
     3755: "AB50", 3995: "AB45", 4209: "AB40",
     4405: "AB35", 4570: "AB30", 4830: "AB20",
 }
-
 SUBGROUP_COLORS = [
     "#4E79A7", "#F28E2B", "#E15759", "#76B7B2", "#59A14F",
     "#EDC948", "#B07AA1", "#FF9DA7", "#9C755F", "#BAB0AC",
     "#1F77B4", "#FF7F0E", "#2CA02C", "#D62728", "#9467BD",
 ]
 
-
 def normalize_to_100_lrm(values):
     arr = np.asarray(values, dtype=float)
     if np.any(~np.isfinite(arr)) or np.any(arr < 0) or arr.sum() <= 0:
         raise ValueError("All parameter values must be finite, non-negative, and have a positive sum.")
-
     scaled = arr / arr.sum() * 100.0
     ints = np.floor(scaled).astype(int)
     rem = scaled - ints
     missing = int(100 - ints.sum())
-
     if missing > 0:
         for idx in np.argsort(-rem)[:missing]:
             ints[idx] += 1
@@ -150,9 +133,7 @@ def normalize_to_100_lrm(values):
         for idx in np.argsort(rem)[:abs(missing)]:
             if ints[idx] > 0:
                 ints[idx] -= 1
-
     return ints
-
 
 def calculate_raw_position(a, b, c, d):
     """
@@ -162,16 +143,12 @@ def calculate_raw_position(a, b, c, d):
     """
     if int(a + b + c + d) != 100:
         return None, None
-
     ab = int(a + b)
     ab_index = 99 - ab
-
     if ab_index < 0 or ab_index >= len(RECTANGLES):
         return None, None
-
     row_start, _, _ = RECTANGLES[ab_index]
     return float(c), float(row_start + b + 0.5)
-
 
 def calculate_final_position(a, b, c, d):
     # The original garnet script rotates all traces at the end.
@@ -179,7 +156,6 @@ def calculate_final_position(a, b, c, d):
     if raw_x is None:
         return None, None
     return raw_y, raw_x
-
 
 def build_gray_cantor_grid_traces(grid_opacity=1.0):
     """
@@ -190,15 +166,12 @@ def build_gray_cantor_grid_traces(grid_opacity=1.0):
     for i, (row_start, height, label) in enumerate(RECTANGLES):
         width = i + 1
         gradient_steps = 5 if i >= 90 else 10
-
         gray_start = 200
         gray_end = 230
-
         for step in range(gradient_steps):
             gray = int(gray_start + (gray_end - gray_start) * (step / max(gradient_steps - 1, 1)))
             alpha = (0.8 - (0.6 * (step / max(gradient_steps - 1, 1)))) * grid_opacity
             fill = f"rgba({gray},{gray},{gray},{alpha})"
-
             raw_y0 = row_start + (step / gradient_steps) * height
             raw_y1 = row_start + ((step + 1) / gradient_steps) * height
 
@@ -230,13 +203,11 @@ def build_gray_cantor_grid_traces(grid_opacity=1.0):
             )
     return traces
 
-
 def add_gray_cantor_grid(fig, grid_opacity=1.0):
     # Reuse grid traces when opacity is unchanged.
     traces = memo_current("gray_grid", grid_opacity,
                           lambda: build_gray_cantor_grid_traces(grid_opacity))
     fig.add_traces(traces)
-
 
 def build_subgroup_points(ranges):
     """
@@ -256,13 +227,10 @@ def build_subgroup_points(ranges):
                 d = 100 - a - b - c
                 if d < dmin or d > dmax:
                     continue
-
                 x, y = calculate_final_position(a, b, c, d)
                 if x is not None:
                     rows.append((a, b, c, d, ab, x, y))
-
     return pd.DataFrame(rows, columns=["A", "B", "C", "D", "AB", "x", "y"])
-
 
 def convex_hull_2d(points):
     """
@@ -272,24 +240,19 @@ def convex_hull_2d(points):
     pts = sorted(set((float(x), float(y)) for x, y in points))
     if len(pts) <= 2:
         return pts
-
     def cross(o, a, b):
         return (a[0]-o[0]) * (b[1]-o[1]) - (a[1]-o[1]) * (b[0]-o[0])
-
     lower = []
     for p in pts:
         while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
             lower.pop()
         lower.append(p)
-
     upper = []
     for p in reversed(pts):
         while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
             upper.pop()
         upper.append(p)
-
     return lower[:-1] + upper[:-1]
-
 
 def rgba_with_alpha(color, alpha):
     """
@@ -301,29 +264,23 @@ def rgba_with_alpha(color, alpha):
     - hexadecimal colors such as #4E79A7
     """
     color = str(color).strip()
-
     if color.startswith("#"):
         hex_color = color.lstrip("#")
         if len(hex_color) == 3:
             hex_color = "".join(ch * 2 for ch in hex_color)
         if len(hex_color) != 6:
             raise ValueError(f"Unsupported hex color: {color}")
-
         r = int(hex_color[0:2], 16)
         g = int(hex_color[2:4], 16)
         b = int(hex_color[4:6], 16)
         return f"rgba({r},{g},{b},{alpha})"
-
     if color.startswith("rgba("):
         parts = color.replace("rgba(", "").replace(")", "").split(",")
         return f"rgba({parts[0].strip()},{parts[1].strip()},{parts[2].strip()},{alpha})"
-
     if color.startswith("rgb("):
         parts = color.replace("rgb(", "").replace(")", "").split(",")
         return f"rgba({parts[0].strip()},{parts[1].strip()},{parts[2].strip()},{alpha})"
-
     raise ValueError(f"Unsupported color format: {color}")
-
 
 def add_subgroup_fields(fig, subgroup_results, hull_width=1.0, subfield_width=1.0, color_map=None, fill_opacity=0.28):
     """
@@ -337,7 +294,6 @@ def add_subgroup_fields(fig, subgroup_results, hull_width=1.0, subfield_width=1.
         pts = sg["points"]
         if pts.empty:
             continue
-
         color = (color_map or {}).get(sg["name"], SUBGROUP_COLORS[idx % len(SUBGROUP_COLORS)])
 
         # Use translucent subgroup colors with stronger matching outlines.
@@ -348,9 +304,7 @@ def add_subgroup_fields(fig, subgroup_results, hull_width=1.0, subfield_width=1.
 
         # The outer convex hull is a solid black line.
         hull_line_color = "black"
-
         first_trace = True
-
         for ab, group in pts.groupby("AB"):
             x_min = float(group["x"].min()) - 0.45
             x_max = float(group["x"].max()) + 0.45
@@ -360,12 +314,10 @@ def add_subgroup_fields(fig, subgroup_results, hull_width=1.0, subfield_width=1.
             # Clip subgroup rectangle to the valid Cantor-grid slice
             row = int(99 - ab)
             row_start, height, _ = RECTANGLES[row]
-
             valid_x_min = float(row_start)
             valid_x_max = float(row_start + height)
             valid_y_min = 0.0
             valid_y_max = float(100 - ab)
-
             x_min = max(x_min, valid_x_min)
             x_max = min(x_max, valid_x_max)
             y_min = max(y_min, valid_y_min)
@@ -426,7 +378,6 @@ def add_subgroup_fields(fig, subgroup_results, hull_width=1.0, subfield_width=1.
                 )
             )
 
-
 def subgroup_rectangles_by_ab(sg):
     """
     Return the visible rectangular subgroup field for each AB slice.
@@ -436,46 +387,36 @@ def subgroup_rectangles_by_ab(sg):
     """
     pts = sg["points"]
     rectangles = {}
-
     if pts.empty:
         return rectangles
-
     for ab, group in pts.groupby("AB"):
         x_min = float(group["x"].min()) - 0.45
         x_max = float(group["x"].max()) + 0.45
         y_min = float(group["y"].min()) - 0.45
         y_max = float(group["y"].max()) + 0.45
-
         row = int(99 - ab)
         row_start, height, _ = RECTANGLES[row]
-
         valid_x_min = float(row_start)
         valid_x_max = float(row_start + height)
         valid_y_min = 0.0
         valid_y_max = float(100 - ab)
-
         x_min = max(x_min, valid_x_min)
         x_max = min(x_max, valid_x_max)
         y_min = max(y_min, valid_y_min)
         y_max = min(y_max, valid_y_max)
-
         if x_max > x_min and y_max > y_min:
             rectangles[int(ab)] = (x_min, x_max, y_min, y_max)
-
     return rectangles
-
 
 def subgroup_composition_sets(subgroups):
     return {sg["name"]: set(sg["points"][["A", "B", "C", "D"]].itertuples(index=False, name=None))
             for sg in subgroups if not sg["points"].empty}
-
 
 def calculate_subgroup_field_overlaps(subgroup_results):
     """All nonempty intersections of two or more generated composition sets."""
     sets = subgroup_composition_sets(subgroup_results)
     overlaps = []
     names = list(sets)
-
     def extend(prefix, shared, start):
         for i in range(start, len(names)):
             name = names[i]
@@ -490,10 +431,8 @@ def calculate_subgroup_field_overlaps(subgroup_results):
                                  "Shared_count": len(common), "Percentages": percentages,
                                  "Max_percent": max(percentages.values())})
             extend(members, common, i + 1)
-
     extend([], None, 0)
     return sorted(overlaps, key=lambda row: (row["Order"], row["Max_percent"]), reverse=True)
-
 
 def add_overlap_hatching(
     fig,
@@ -514,12 +453,10 @@ def add_overlap_hatching(
     Overlap areas are indicated by an alternating colored/white outline.
     No additional fill and no X markers are drawn.
     """
-
     valid = [
         sg for sg in subgroup_results
         if not sg["points"].empty
     ]
-
     rect_maps = {
         sg["name"]: subgroup_rectangles_by_ab(sg)
         for sg in valid
@@ -528,10 +465,8 @@ def add_overlap_hatching(
     # Pairwise subgroup comparison
     for i in range(len(valid)):
         for j in range(i + 1, len(valid)):
-
             name_a = valid[i]["name"]
             name_b = valid[j]["name"]
-
             rects_a = rect_maps[name_a]
             rects_b = rect_maps[name_b]
 
@@ -539,9 +474,7 @@ def add_overlap_hatching(
             common_abs = sorted(
                 set(rects_a.keys()).intersection(rects_b.keys())
             )
-
             for ab in common_abs:
-
                 ax0, ax1, ay0, ay1 = rects_a[ab]
                 bx0, bx1, by0, by1 = rects_b[ab]
 
@@ -550,7 +483,6 @@ def add_overlap_hatching(
                 x1 = min(ax1, bx1)
                 y0 = max(ay0, by0)
                 y1 = min(ay1, by1)
-
                 if x1 <= x0 or y1 <= y0:
                     continue
 
@@ -562,10 +494,8 @@ def add_overlap_hatching(
                 for x_side in [x0, x1]:
                     y = y0
                     segment_index = 0
-
                     while y < y1:
                         y_end = min(y + segment_length, y1)
-
                         fig.add_trace(
                             go.Scatter(
                                 x=[x_side, x_side],
@@ -579,7 +509,6 @@ def add_overlap_hatching(
                                 showlegend=False
                             )
                         )
-
                         y = y_end
                         segment_index += 1
 
@@ -597,7 +526,6 @@ def add_overlap_hatching(
                         showlegend=False
                     )
                 )
-
                 fig.add_trace(
                     go.Scatter(
                         x=[x0, x1],
@@ -618,7 +546,6 @@ def dynamic_axis_font_size(text, base_size, min_size):
     The title always remains on a single line; only the font size changes.
     """
     n = len(str(text))
-
     if n <= 30:
         return base_size
     elif n <= 45:
@@ -632,7 +559,6 @@ def dynamic_axis_font_size(text, base_size, min_size):
     else:
         return min_size
 
-
 def build_dynamic_axis_titles(labels):
     """
     Build x/y titles from the current parameter names.
@@ -645,7 +571,6 @@ def build_dynamic_axis_titles(labels):
         f"{labels[2]} (%) /// {labels[3]} (%) = "
         f"grid height − {labels[2]} (%)"
     )
-
     x_size = dynamic_axis_font_size(
         x_title,
         base_size=34,
@@ -656,9 +581,7 @@ def build_dynamic_axis_titles(labels):
         base_size=34,
         min_size=17
     )
-
     return x_title, y_title, x_size, y_size
-
 
 def subgroup_statistics_from_generated(subgroup_results):
     """
@@ -669,15 +592,11 @@ def subgroup_statistics_from_generated(subgroup_results):
     """
     means = {}
     sigmas = {}
-
     for sg in subgroup_results:
         pts = sg["points"]
-
         if pts.empty:
             continue
-
         comp = pts[["A", "B", "C", "D"]].astype(float)
-
         means[sg["name"]] = comp.mean(axis=0).to_numpy()
 
         # ddof=1 when possible; replace undefined/zero values below.
@@ -689,11 +608,8 @@ def subgroup_statistics_from_generated(subgroup_results):
         # Minimum SD prevents singular weighting.
         sigma = np.where(np.isfinite(sigma), sigma, 0.0)
         sigma = np.clip(sigma, 0.5, None)
-
         sigmas[sg["name"]] = sigma
-
     return means, sigmas
-
 
 def log_euclidean_distance(mu_i, mu_j):
     """
@@ -704,7 +620,6 @@ def log_euclidean_distance(mu_i, mu_j):
     """
     x = np.asarray(mu_i, dtype=float)
     y = np.asarray(mu_j, dtype=float)
-
     return float(
         np.sqrt(
             np.sum(
@@ -712,7 +627,6 @@ def log_euclidean_distance(mu_i, mu_j):
             )
         )
     )
-
 
 def multiplicative_zero_replacement(comp, delta=0.5):
     """
@@ -723,38 +637,28 @@ def multiplicative_zero_replacement(comp, delta=0.5):
     among the originally positive components remain unchanged.
     """
     comp = np.asarray(comp, dtype=float)
-
     if np.any(~np.isfinite(comp)) or np.any(comp < 0) or comp.sum() <= 0:
         return None
-
     comp = comp / comp.sum() * 100.0
     zero_mask = comp <= 0
     n_zero = int(zero_mask.sum())
-
     if n_zero == 0:
         return comp
-
     delta = float(delta)
     if not np.isfinite(delta) or delta <= 0:
         return None
-
     replacement_total = n_zero * delta
     if replacement_total >= 100.0:
         return None
-
     positive_mask = ~zero_mask
     positive_total = float(comp[positive_mask].sum())
     if positive_total <= 0:
         return None
-
     result = comp.copy()
     result[zero_mask] = delta
-
     scale = (100.0 - replacement_total) / positive_total
     result[positive_mask] = comp[positive_mask] * scale
-
     return result
-
 
 def aitchison_distance(mu_i, mu_j, zero_replacement=0.5):
     """
@@ -766,18 +670,14 @@ def aitchison_distance(mu_i, mu_j, zero_replacement=0.5):
     """
     x = multiplicative_zero_replacement(mu_i, delta=zero_replacement)
     y = multiplicative_zero_replacement(mu_j, delta=zero_replacement)
-
     if x is None or y is None:
         return np.nan
-
     def clr(comp):
         logs = np.log(comp)
         return logs - logs.mean()
-
     clr_x = clr(x)
     clr_y = clr(y)
     return float(np.linalg.norm(clr_x - clr_y))
-
 
 def diagonal_mahalanobis_distance(x, mu, sigma):
     """
@@ -789,7 +689,6 @@ def diagonal_mahalanobis_distance(x, mu, sigma):
     sigma = np.asarray(sigma, dtype=float)
     sigma = np.clip(sigma, 0.5, None)
     return float(np.sqrt(np.sum(((x - mu) / sigma) ** 2)))
-
 
 def pooled_diagonal_mahalanobis_distance(mu_i, mu_j, sigma_i, sigma_j):
     """
@@ -804,11 +703,9 @@ def pooled_diagonal_mahalanobis_distance(mu_i, mu_j, sigma_i, sigma_j):
     pooled_sigma = np.clip(pooled_sigma, 0.5, None)
     return float(np.sqrt(np.sum(((mu_i - mu_j) / pooled_sigma) ** 2)))
 
-
 # Adaptive scale: 64% of colors within the densest 10% interval.
 FOCUS_WINDOW_FRACTION = 0.10
 FOCUS_COLOR_FRACTION = 0.64
-
 
 def adaptive_distance_colorscale(base_scale, distances):
     """Return a Plotly colorscale with enhanced contrast in a dense interval.
@@ -820,12 +717,10 @@ def adaptive_distance_colorscale(base_scale, distances):
     vals = vals[np.isfinite(vals)]
     if len(vals) < 3 or float(np.max(vals)) <= 0:
         return base_scale
-
     maximum = float(np.max(vals))
     positive = np.sort(vals[vals > 0])
     if len(positive) < 2:
         return base_scale
-
     width = maximum * FOCUS_WINDOW_FRACTION
     # Find the width-10% window containing the most non-reference distances.
     best_count, best_lo = -1, float(positive[0])
@@ -834,7 +729,6 @@ def adaptive_distance_colorscale(base_scale, distances):
                     - np.searchsorted(positive, lo, side="left"))
         if count > best_count:
             best_count, best_lo = count, float(lo)
-
     left = min(best_lo, maximum - width)
     right = left + width
     a, b = left / maximum, right / maximum
@@ -859,7 +753,6 @@ def adaptive_distance_colorscale(base_scale, distances):
     colors = sample_colorscale(base_scale, transformed.tolist())
     return [[float(x), color] for x, color in zip(xs, colors)]
 
-
 def subgroup_reference_distance_colors(
     subgroup_results,
     colorscale,
@@ -883,18 +776,14 @@ def subgroup_reference_distance_colors(
     """
     means, sigmas = subgroup_statistics_from_generated(subgroup_results)
     names = [sg["name"] for sg in subgroup_results if sg["name"] in means]
-
     if not names:
         return None, {}, {}, means, sigmas
-
     if len(names) == 1:
         ref_name = names[0]
         distances = {ref_name: 0.0}
         color_map = {ref_name: sample_colorscale(colorscale, [0.0])[0]}
         return ref_name, distances, color_map, means, sigmas
-
     pairwise = {name: {} for name in names}
-
     for i, name_i in enumerate(names):
         for j, name_j in enumerate(names):
             if i == j:
@@ -918,7 +807,6 @@ def subgroup_reference_distance_colors(
                     )
                 pairwise[name_i][name_j] = d
                 pairwise[name_j][name_i] = d
-
     mean_distance = {
         name: float(
             np.mean(
@@ -936,14 +824,11 @@ def subgroup_reference_distance_colors(
         ref_name = reference_name
     else:
         ref_name = automatic_ref_name
-
     distances = {
         name: float(pairwise[ref_name][name])
         for name in names
     }
-
     max_distance = max(distances.values()) if distances else 0.0
-
     if max_distance > 0:
         normalized = {
             name: d / max_distance
@@ -951,7 +836,6 @@ def subgroup_reference_distance_colors(
         }
     else:
         normalized = {name: 0.0 for name in names}
-
     color_map = {
         name: sample_colorscale(
             colorscale,
@@ -959,51 +843,7 @@ def subgroup_reference_distance_colors(
         )[0]
         for name in names
     }
-
     return ref_name, distances, color_map, means, sigmas
-
-
-def classify_diagonal_mahalanobis(df_input, subgroup_results):
-    """
-    Assign every uploaded composition to the closest subgroup using
-    Mahalanobis distance with a diagonal covariance approximation:
-
-        d = sqrt(sum(((x_i - mu_i) / sigma_i)^2))
-
-    Means and sigmas are calculated from each subgroup's constrained
-    Cartesian product (A+B+C+D=100).
-    """
-    means, sigmas = subgroup_statistics_from_generated(subgroup_results)
-
-    labels_out = []
-    distances_out = []
-
-    if not means:
-        df_input["Nearest_Subfield"] = "Unclassified"
-        df_input["Mahalanobis_Distance"] = np.nan
-        return df_input, means, sigmas
-
-    X = df_input[["A", "B", "C", "D"]].astype(float).to_numpy()
-
-    for x in X:
-        best_label = None
-        best_distance = np.inf
-
-        for name, mu in means.items():
-            sigma = sigmas[name]
-            d = float(np.sqrt(np.sum(((x - mu) / sigma) ** 2)))
-
-            if d < best_distance:
-                best_distance = d
-                best_label = name
-
-        labels_out.append(best_label)
-        distances_out.append(best_distance)
-
-    df_input["Nearest_Subfield"] = labels_out
-    df_input["Mahalanobis_Distance"] = distances_out
-
-    return df_input, means, sigmas
 
 
 def classify_by_selected_distance(
@@ -1022,21 +862,16 @@ def classify_by_selected_distance(
     - Log-Euclidean: Euclidean distance after ln(x + 1) transformation
     """
     means, sigmas = subgroup_statistics_from_generated(subgroup_results)
-
     labels_out = []
     distances_out = []
-
     if not means:
         df_input["Nearest_Subfield"] = "Unclassified"
         df_input["Classification_Distance"] = np.nan
         return df_input, means, sigmas
-
     X = df_input[["A", "B", "C", "D"]].astype(float).to_numpy()
-
     for x in X:
         best_label = None
         best_distance = np.inf
-
         for name, mu in means.items():
             if distance_metric == "Mahalanobis":
                 d = diagonal_mahalanobis_distance(x, mu, sigmas[name])
@@ -1048,19 +883,14 @@ def classify_by_selected_distance(
                 )
             else:
                 d = log_euclidean_distance(x, mu)
-
             if np.isfinite(d) and d < best_distance:
                 best_distance = d
                 best_label = name
-
         labels_out.append(best_label if best_label is not None else "Unclassified")
         distances_out.append(best_distance if np.isfinite(best_distance) else np.nan)
-
     df_input["Nearest_Subfield"] = labels_out
     df_input["Classification_Distance"] = distances_out
-
     return df_input, means, sigmas
-
 
 def classification_summary(df_input, subgroup_results):
     """
@@ -1069,10 +899,8 @@ def classification_summary(df_input, subgroup_results):
     subgroup_names = [
         sg["name"] for sg in subgroup_results if not sg["points"].empty
     ]
-
     counts = df_input["Nearest_Subfield"].value_counts()
     n = len(df_input)
-
     rows = []
     for name in subgroup_names:
         count = int(counts.get(name, 0))
@@ -1082,14 +910,11 @@ def classification_summary(df_input, subgroup_results):
             "Points": count,
             "Percent": round(pct, 1)
         })
-
     return pd.DataFrame(rows)
-
 
 def read_uploaded_dataset(uploaded_file, labels):
     df = read_excel_cached(uploaded_file, "observations")
     generic = ["A", "B", "C", "D"]
-
     if all(label in df.columns for label in labels):
         data = df[labels].copy()
         data.columns = generic
@@ -1100,39 +925,29 @@ def read_uploaded_dataset(uploaded_file, labels):
         data.columns = generic
     else:
         raise ValueError("The Excel file must contain at least four parameter columns.")
-
     if "Locality" in df.columns:
         data["Locality"] = df["Locality"].astype(str)
     elif df.shape[1] >= 5:
         data["Locality"] = df.iloc[:, 4].astype(str)
     else:
         data["Locality"] = [f"Sample {i+1}" for i in range(len(data))]
-
     norm = np.vstack([normalize_to_100_lrm(row) for row in data[generic].to_numpy()])
     data[generic] = norm
-
     coords = [calculate_final_position(*row) for row in data[generic].to_numpy()]
     data["x"] = [p[0] for p in coords]
     data["y"] = [p[1] for p in coords]
-
     return data
-
 
 def classify_by_ranges(row, subgroup_defs):
     hits = []
     vals = [row["A"], row["B"], row["C"], row["D"]]
-
     for sg in subgroup_defs:
         if all(sg["ranges"][i][0] <= vals[i] <= sg["ranges"][i][1] for i in range(4)):
             hits.append(sg["name"])
-
     return ", ".join(hits) if hits else "Unclassified"
 
-
 # 1. Parameter names
-
 st.header("1. Define parameter names")
-
 c1, c2, c3, c4 = st.columns(4)
 with c1:
     label_a = st.text_input("Parameter A", "A")
@@ -1142,23 +957,18 @@ with c3:
     label_c = st.text_input("Parameter C", "C")
 with c4:
     label_d = st.text_input("Parameter D", "D")
-
 labels = [
     label_a.strip() or "A",
     label_b.strip() or "B",
     label_c.strip() or "C",
     label_d.strip() or "D"
 ]
-
 if len(set(labels)) != 4:
     st.error("The four parameter names must be different.")
     st.stop()
 
-
 # 2. Subgroup definition
-
 st.header("2. Define subgroup fields")
-
 definition_mode = st.radio(
     "Subgroup definition mode",
     ["Manual input", "Upload Excel file (ranges)", "Upload Excel file (raw data)"],
@@ -1169,26 +979,19 @@ definition_mode = st.radio(
         "Upload Excel file (raw data)": "Upload Excel file (raw data: testdata_raw_synthetic.xlsx)",
     }.get(mode, mode)
 )
-
 subgroup_defs = []
-
 if definition_mode == "Manual input":
-
     if "subgroup_count_v3" not in st.session_state:
         st.session_state.subgroup_count_v3 = 1
-
     b1, b2, _ = st.columns([1, 1, 4])
-
     with b1:
         if st.button("+ Add subgroup"):
             st.session_state.subgroup_count_v3 += 1
             st.rerun()
-
     with b2:
         if st.button("− Remove last subgroup") and st.session_state.subgroup_count_v3 > 1:
             st.session_state.subgroup_count_v3 -= 1
             st.rerun()
-
     for i in range(st.session_state.subgroup_count_v3):
         with st.expander(f"Subgroup {i+1}", expanded=True):
             name = st.text_input(
@@ -1196,7 +999,6 @@ if definition_mode == "Manual input":
                 f"Subgroup {i+1}",
                 key=f"name_v3_{i}"
             )
-
             ranges = []
             for j, label in enumerate(labels):
                 left, right = st.columns(2)
@@ -1219,10 +1021,8 @@ if definition_mode == "Manual input":
                         key=f"hi_v3_{i}_{j}"
                     )
                 ranges.append((int(lo), int(hi)))
-
             sum_min = sum(r[0] for r in ranges)
             sum_max = sum(r[1] for r in ranges)
-
             if sum_min > 100 or sum_max < 100:
                 st.error(
                     f"No 100% composition is possible: sum of minima = {sum_min}%, "
@@ -1232,12 +1032,10 @@ if definition_mode == "Manual input":
                 st.success(
                     f"Range check OK: minima sum to {sum_min}% and maxima to {sum_max}%."
                 )
-
             subgroup_defs.append({
                 "name": name.strip() or f"Subgroup {i+1}",
                 "ranges": ranges
             })
-
 elif definition_mode == "Upload Excel file (ranges)":
     st.markdown("""
 Upload an Excel file containing one subgroup per row.
@@ -1256,18 +1054,15 @@ Example:
 
 The letters A–D refer to the parameter names defined above.
 """)
-
     st.caption(
         'To explore the clay mineral example, upload the example subgroup ranges '
         'file available in the "Example datasets" section above.'
     )
-
     subgroup_file = st.file_uploader(
         "Upload subgroup definition file (.xlsx)",
         type=["xlsx"],
         key="subgroup_definition_uploader"
     )
-
     if subgroup_file is not None:
         try:
             sg_df = read_excel_cached(subgroup_file, "ranges")
@@ -1286,7 +1081,6 @@ The letters A–D refer to the parameter names defined above.
                 for c in sg_df.columns
                 if c.strip().lower() == "subgroup"
             })
-
             required_cols = [
                 "Subgroup",
                 "A_min", "A_max",
@@ -1294,9 +1088,7 @@ The letters A–D refer to the parameter names defined above.
                 "C_min", "C_max",
                 "D_min", "D_max"
             ]
-
             missing_cols = [c for c in required_cols if c not in sg_df.columns]
-
             if missing_cols:
                 st.error("Missing required columns: " + ", ".join(missing_cols))
             else:
@@ -1304,28 +1096,22 @@ The letters A–D refer to the parameter names defined above.
 
                 # Skip empty subgroup rows.
                 sg_df = sg_df.dropna(subset=["Subgroup"])
-
                 numeric_cols = required_cols[1:]
-
                 for col in numeric_cols:
                     sg_df[col] = pd.to_numeric(sg_df[col], errors="coerce")
-
                 if sg_df[numeric_cols].isna().any().any():
                     st.error("At least one range value is missing or not numeric.")
                 else:
                     invalid_rows = []
-
                     for idx, row in sg_df.iterrows():
                         name = str(row["Subgroup"]).strip()
                         if not name or name.lower() == "nan":
                             name = f"Subgroup {idx + 1}"
-
                         ranges = [
                            (math.floor(row["A_min"]), math.ceil(row["A_max"])),
                            (math.floor(row["B_min"]), math.ceil(row["B_max"])),
                            (math.floor(row["C_min"]), math.ceil(row["C_max"])),
                            (math.floor(row["D_min"]), math.ceil(row["D_max"]))]
-
                         range_error = any(
                             lo < 0 or hi > 100 or lo > hi
                             for lo, hi in ranges
@@ -1333,17 +1119,14 @@ The letters A–D refer to the parameter names defined above.
                         sum_min = sum(r[0] for r in ranges)
                         sum_max = sum(r[1] for r in ranges)
                         closure_error = sum_min > 100 or sum_max < 100
-
                         if range_error or closure_error:
                             invalid_rows.append(
                                 (idx + 2, name, sum_min, sum_max, range_error)
                             )
-
                         subgroup_defs.append({
                             "name": name,
                             "ranges": ranges
                         })
-
                     preview = sg_df.copy()
                     preview.columns = [
                         "Subgroup",
@@ -1352,10 +1135,8 @@ The letters A–D refer to the parameter names defined above.
                         f"{labels[2]} min", f"{labels[2]} max",
                         f"{labels[3]} min", f"{labels[3]} max"
                     ]
-
                     st.success(f"{len(subgroup_defs)} subgroup(s) loaded.")
                     st.dataframe(preview, use_container_width=False)
-
                     for row_no, name, sum_min, sum_max, range_error in invalid_rows:
                         if range_error:
                             st.error(
@@ -1367,7 +1148,6 @@ The letters A–D refer to the parameter names defined above.
                                 f"Row {row_no} ({name}): no 100% composition is possible "
                                 f"(sum minima = {sum_min}%, sum maxima = {sum_max}%)."
                             )
-
         except Exception as exc:
             st.error(f"Could not read subgroup definition file: {exc}")
 
@@ -1432,7 +1212,6 @@ if definition_mode == "Upload Excel file (raw data)":
             st.error(f"Could not process subgroup raw data: {exc}")
 
 # 3. Generate subgroup fields automatically
-
 st.header("3. Generate subgroup fields")
 
 # Reuse generated compositions only while the exact current ranges match.
@@ -1440,23 +1219,18 @@ subgroup_key = tuple(
     (sg["name"], tuple(tuple(bounds) for bounds in sg["ranges"]))
     for sg in subgroup_defs
 )
-
 if len({sg["name"] for sg in subgroup_defs}) != len(subgroup_defs):
     st.error("Subgroup names must be unique.")
     st.stop()
-
 
 def generate_current_subgroups():
     return [
         {"name": name, "ranges": ranges, "points": build_subgroup_points(ranges)}
         for name, ranges in subgroup_key
     ]
-
-
 generated_subgroups = memo_current(
     "generated_subgroups", subgroup_key, generate_current_subgroups
 )
-
 if generated_subgroups:
     summary = pd.DataFrame([
         {
@@ -1466,11 +1240,8 @@ if generated_subgroups:
         }
         for sg in generated_subgroups
     ])
-
     st.dataframe(summary, use_container_width=False)
-
     empty = [sg["name"] for sg in generated_subgroups if sg["points"].empty]
-
     if empty:
         st.warning(
             "No valid compositions summing to 100 were generated for: "
@@ -1480,9 +1251,7 @@ else:
     st.info("Define at least one valid subgroup field above.")
 
 # 4. Optional sample points
-
 st.header("4. Optional sample points")
-
 sample_mode = st.radio(
     "Sample point input",
     ["No sample points", "Manual input", "Upload Excel file"],
@@ -1493,17 +1262,13 @@ sample_mode = st.radio(
         "the Cantor grid and subgroup fields."
     )
 )
-
 df = None
-
 if sample_mode == "Manual input":
     st.caption(
         "Enter one four-parameter composition. Values are automatically normalized "
         "to 100% using the Largest Remainder Method."
     )
-
     m1, m2, m3, m4, m5 = st.columns([1, 1, 1, 1, 2])
-
     with m1:
         manual_a = st.number_input(
             labels[0], min_value=0.0, value=25.0, step=1.0, key="manual_point_a"
@@ -1524,13 +1289,11 @@ if sample_mode == "Manual input":
         manual_locality = st.text_input(
             "Locality / sample name", "Manual sample", key="manual_point_locality"
         )
-
     try:
         manual_norm = normalize_to_100_lrm(
             [manual_a, manual_b, manual_c, manual_d]
         )
         mx, my = calculate_final_position(*manual_norm)
-
         df = pd.DataFrame([{
             "A": int(manual_norm[0]),
             "B": int(manual_norm[1]),
@@ -1540,7 +1303,6 @@ if sample_mode == "Manual input":
             "x": mx,
             "y": my,
         }])
-
         st.caption(
             "Normalized composition: "
             f"{labels[0]}={manual_norm[0]}%, "
@@ -1551,7 +1313,6 @@ if sample_mode == "Manual input":
     except Exception as exc:
         st.error(str(exc))
         df = None
-
 elif sample_mode == "Upload Excel file":
     st.markdown(
         f"""
@@ -1564,18 +1325,15 @@ or:
 **{labels[0]}, {labels[1]}, {labels[2]}, {labels[3]}, Locality**
 """
     )
-
     st.caption(
         'To explore the classification of individual clay mineral compositions, '
         'upload the example observations file available in the "Example datasets" section above.'
     )
-
     uploaded_file = st.file_uploader(
         "Upload sample dataset (.xlsx)",
         type=["xlsx"],
         key="sample_dataset_uploader"
     )
-
     if uploaded_file is not None:
         try:
             df = read_uploaded_dataset(uploaded_file, labels)
@@ -1584,9 +1342,7 @@ or:
             df = None
 
 # 5. Plot settings
-
 st.header("5. Plot settings")
-
 pc1, pc2, pc3, pc4 = st.columns(4)
 with pc1:
     point_size = st.slider("Sample point size", 3, 40, 7, 1)
@@ -1618,11 +1374,9 @@ with pc4:
             "fill, but with higher opacity."
         )
     )
-
 show_locality_labels = st.checkbox("Show locality / sample labels", value=False, disabled=df is None or df.empty)
 locality_label_size = st.slider("Locality label font size", 8, 40, 14, 1, disabled=not show_locality_labels or df is None or df.empty)
 locality_arrow_length = st.slider("Locality arrow length (px)", 15, 150, 45, 5, disabled=not show_locality_labels or df is None or df.empty)
-
 subgroup_transparency = st.slider(
     "Subgroup transparency (%)",
     min_value=0,
@@ -1635,7 +1389,6 @@ subgroup_transparency = st.slider(
     )
 )
 subgroup_fill_opacity = 1.0 - subgroup_transparency / 100.0
-
 colorbar_mode = st.selectbox(
     "Distance colorbar distribution",
     ["Linear", "Adaptive (focus on clustered distances)"],
@@ -1648,7 +1401,6 @@ colorbar_mode = st.selectbox(
         "determine the focus."
     )
 )
-
 legend_scale = st.slider(
     "Statistics box size factor",
     min_value=0.5,
@@ -1657,7 +1409,6 @@ legend_scale = st.slider(
     step=0.05,
     help="Scales the in-plot statistics box and text. Useful when many subgroups are defined."
 )
-
 show_subgroups = st.checkbox("Show subgroup fields", value=True)
 show_subgroup_labels = st.checkbox(
     "Show subgroup labels (first two letters)",
@@ -1665,7 +1416,6 @@ show_subgroup_labels = st.checkbox(
     key="show_subgroup_labels_v2",
     help="Places the first two letters in the upper part of each subgroup field using a height-dependent, limited vertical offset to reduce overlap with sample points."
 )
-
 subgroup_label_size = st.slider(
     "Subgroup label font size",
     min_value=8,
@@ -1673,10 +1423,6 @@ subgroup_label_size = st.slider(
     value=18,
     step=1
 )
-
-
-
-
 cantor_grid_transparency = st.slider(
     "Cantor grid transparency (%)",
     min_value=0,
@@ -1695,7 +1441,6 @@ show_overlap_hatching = st.checkbox(
     value=True,
     help="Highlights only true geometric intersections with a colored/white outline."
 )
-
 overlap_palette = {
     "Violet / White": "#A000FF",
     "Yellow / White": "#FFD700",
@@ -1715,7 +1460,6 @@ overlap_outline_width = st.slider(
 
 # Default: Aitchison without samples; diagonal Mahalanobis with samples.
 metric_options = ["Mahalanobis", "Aitchison", "Log-Euclidean"]
-
 distance_metric = st.selectbox(
     "Multivariate distance metric",
     metric_options,
@@ -1744,7 +1488,6 @@ if distance_metric == "Aitchison":
     )
 else:
     aitchison_zero_replacement = 0.5
-
 distance_title = (
     "Mahalanobis distance (diagonal covariance)"
     if distance_metric == "Mahalanobis"
@@ -1752,16 +1495,13 @@ distance_title = (
     if distance_metric == "Aitchison"
     else "Log-Euclidean distance"
 )
-
 colorbar_distance_title = f"{distance_metric} distance"
 
 # Reference subgroup for the selected distance metric.
 available_reference_groups = [
     sg["name"] for sg in generated_subgroups if not sg["points"].empty
 ]
-
 reference_mode_options = ["Automatic (largest mean distance)"] + available_reference_groups
-
 selected_reference_option = st.selectbox(
     "Reference subgroup",
     reference_mode_options,
@@ -1772,19 +1512,15 @@ selected_reference_option = st.selectbox(
         "for the displayed distances and color scale."
     )
 )
-
 selected_reference_name = (
     None
     if selected_reference_option == "Automatic (largest mean distance)"
     else selected_reference_option
 )
 
-
 # 6. Plot
-
 # Sample-based classification is only calculated when sample points are present.
 has_samples = df is not None and not df.empty
-
 if has_samples:
     reference_subgroup = None
     subgroup_reference_distances = {}
@@ -1803,7 +1539,6 @@ if has_samples:
         )
     )
     df = classified_df.copy(deep=True)
-
     classification_distance_title = distance_title
     classification_distance_column = "Classification_Distance"
     classification_method_note = (
@@ -1813,15 +1548,12 @@ if has_samples:
         if distance_metric == "Aitchison"
         else "ln(x + 1) transformed Euclidean geometry"
     )
-
     df["Inside_Range_Field"] = df.apply(
         lambda r: classify_by_ranges(r, subgroup_defs),
         axis=1
     )
-
     df["Subgroup"] = df["Nearest_Subfield"]
     summary_df = classification_summary(df, generated_subgroups)
-
     if "Locality" in df.columns and len(df) == 1:
         first_locality = str(df["Locality"].iloc[0])
     else:
@@ -1844,7 +1576,6 @@ else:
             aitchison_zero_replacement=aitchison_zero_replacement
         )
     )
-
     if colorbar_mode.startswith("Adaptive") and subgroup_reference_distances:
         active_distance_colorscale = adaptive_distance_colorscale(
             colorscale, subgroup_reference_distances.values()
@@ -1858,12 +1589,9 @@ else:
         }
     else:
         active_distance_colorscale = colorscale
-
     summary_df = pd.DataFrame(columns=["Subgroup", "Points", "Percent"])
     first_locality = "no sample points"
-
 reference_is_automatic = selected_reference_name is None
-
 
 # Garnet-style plot dimensions. These also control the PNG export.
 st.subheader("Diagram dimensions")
@@ -1879,7 +1607,6 @@ with plot_col2:
         value=1200, step=50, key="cantor_plot_height"
     )
 
-
 # Exact overlap of generated integer compositions; percentages per subgroup.
 subgroup_field_overlaps = memo_current(
     "overlaps", subgroup_key,
@@ -1894,7 +1621,6 @@ overlap_summary_text = (
     f"({len(overlap_pairs)} pair(s))"
 )
 
-
 def adaptive_statistics_box_width(entries, plot_width, scale=1.0):
     """Estimate text widths in pixels, then convert to Plotly paper coordinates.
 
@@ -1905,7 +1631,6 @@ def adaptive_statistics_box_width(entries, plot_width, scale=1.0):
         from PIL import ImageFont
     except ImportError:
         ImageFont = None
-
     def text_width(value, size, bold=False):
         value = str(value)
         size = max(8, int(size))
@@ -1921,14 +1646,12 @@ def adaptive_statistics_box_width(entries, plot_width, scale=1.0):
         # Weighted approximation if no suitable TrueType font is installed.
         return sum(0.35 if ch in "ilI.,:;!| '" else
                    0.95 if ch in "MW@%" else 0.58 for ch in value) * size * (1.08 if bold else 1)
-
     max_text_px = max((text_width(t, fs, bold) for t, fs, bold in entries), default=0)
     # The Plotly plot uses a 70 px right margin, so paper x=1 spans this width.
     available_px = max(1, float(plot_width) - 70.0)
     # Extra room for colored square, whitespace and the annotation's left edge.
     desired_px = max_text_px + 38 * scale
     return min(0.90, max(0.12, desired_px / available_px))
-
 
 # Show current parameter assignments with HTML escaping.
 parameter_mapping_plain = (
@@ -1945,7 +1668,6 @@ parameter_mapping_fs = max(15, int(27 * legend_scale))
 overlap_header_fs = max(16, int(29 * legend_scale))
 overlap_fs = max(15, int(26 * legend_scale))
 parameter_mapping_height_px = 2 * parameter_mapping_fs * 1.45 + 18 * legend_scale
-
 if has_samples:
     # Scale statistics box with subgroup count.
     n_subgroups = max(len(summary_df), 1)
@@ -1957,7 +1679,6 @@ if has_samples:
     count_fs = int(26 * legend_scale)
 
     # Convert required pixel height to paper coordinates.
-
     title_line_px = title_fs * 1.35
     method_line_px = method_fs * 1.45
     locality_line_px = locality_fs * 1.35 if first_locality is not None else 0
@@ -1976,10 +1697,8 @@ if has_samples:
     # Top/bottom breathing room inside the white rectangle.
     padding_top_px = 18 * legend_scale
     padding_bottom_px = 24 * legend_scale
-
     overlap_header_px = overlap_header_fs * 1.4
     overlap_block_px = (18 * legend_scale + overlap_header_fs * 1.45 + overlap_fs * 1.45 + 12 * legend_scale)
-
     legend_height_px = (
         padding_top_px
         + title_line_px
@@ -1992,15 +1711,12 @@ if has_samples:
         + parameter_mapping_height_px
         + padding_bottom_px
     )
-
     legend_height = legend_height_px / PLOT_HEIGHT
 
     # Keep the rectangle inside the plotting domain.
     legend_height = min(0.94, max(0.24, legend_height))
-
     legend_y1 = 0.98
     legend_y0 = max(0.02, legend_y1 - legend_height)
-
     width_entries = [
         ("Subgroup classification", title_fs, True),
         (classification_distance_title, method_fs, False),
@@ -2026,18 +1742,15 @@ if has_samples:
         f"<span style='font-size:{title_fs}px; font-weight:bold;'>Subgroup classification</span><br>"
         f"<span style='font-size:{method_fs}px;'>{classification_distance_title}</span>"
     )
-
     stats_legend_text = (
         f"{classification_heading_html}<br>"
         + (f"<span style='font-size:{locality_fs}px;'>Locality: {escape(first_locality)}</span><br><br>" if first_locality is not None else "<br>")
     )
-
     for idx, row in summary_df.iterrows():
         subgroup_name = row["Subgroup"]
         count = int(row["Points"])
         pct = float(row["Percent"])
         color = SUBGROUP_COLORS[idx % len(SUBGROUP_COLORS)]
-
         stats_legend_text += (
             f'<span style="color:{color}; font-size:{square_fs}px; vertical-align:middle;">■</span> '
             f'<span style="font-size:{group_fs}px; font-weight:bold; vertical-align:middle;">{subgroup_name}</span> '
@@ -2045,7 +1758,6 @@ if has_samples:
             f'{count} points ({pct:.1f}%)'
             f'</span><br>'
         )
-
     stats_legend_text += (
         f"<br><span style='font-size:{overlap_header_fs}px; font-weight:bold;'>"
         f"<span style='font-family:Arial,sans-serif; font-weight:bold; color:{overlap_color};'>◧◨</span> Subgroup field overlap</span><br>"
@@ -2054,24 +1766,19 @@ if has_samples:
         f"<br><span style='font-size:{parameter_mapping_fs}px;'>"
         f"{parameter_mapping_html}</span>"
     )
-
 else:
     # Keep a subgroup legend box visible even when no sample points are plotted.
     n_subgroups = max(len([sg for sg in generated_subgroups if not sg["points"].empty]), 1)
-
     title_fs = int(40 * legend_scale)
     square_fs = int(42 * legend_scale)
     group_fs = int(31 * legend_scale)
-
     subgroup_line_px = max(square_fs * 1.10, group_fs * 1.40)
     padding_top_px = 18 * legend_scale
     padding_bottom_px = 24 * legend_scale
     gap_before_groups_px = 18 * legend_scale
     reference_fs = int(27 * legend_scale)
-
     overlap_header_px = overlap_header_fs * 1.4
     overlap_block_px = (18 * legend_scale + overlap_header_fs * 1.45 + overlap_fs * 1.45 + 12 * legend_scale)
-
     legend_height_px = (
         padding_top_px
         + title_fs * 1.35
@@ -2082,11 +1789,9 @@ else:
         + parameter_mapping_height_px
         + padding_bottom_px
     )
-
     legend_height = min(0.94, max(0.18, legend_height_px / PLOT_HEIGHT))
     legend_y1 = 0.98
     legend_y0 = max(0.02, legend_y1 - legend_height)
-
     ref_text_for_width = reference_subgroup if reference_subgroup is not None else "not available"
     ref_note_for_width = (
         "automatic: largest mean distance" if reference_is_automatic else "user selected"
@@ -2110,7 +1815,6 @@ else:
     legend_x1 = min(0.98, legend_x0 + adaptive_statistics_box_width(
         width_entries, PLOT_WIDTH, legend_scale
     ))
-
     ref_text = reference_subgroup if reference_subgroup is not None else "not available"
     reference_note = (
         "automatic: largest mean distance"
@@ -2123,26 +1827,22 @@ else:
         f"<span style='font-size:{reference_fs}px; font-style:italic;'>"
         f"Reference: {ref_text}<br>({reference_note})</span><br><br>"
     )
-
     sorted_legend_subgroups = sorted(
         [sg for sg in generated_subgroups if not sg["points"].empty],
         key=lambda sg: subgroup_reference_distances.get(sg["name"], np.inf)
     )
-
     for idx, sg in enumerate(sorted_legend_subgroups):
         color = subgroup_distance_color_map.get(
             sg["name"], SUBGROUP_COLORS[idx % len(SUBGROUP_COLORS)]
         )
         distance = subgroup_reference_distances.get(sg["name"], np.nan)
         distance_txt = f"{distance:.2f}" if np.isfinite(distance) else "n/a"
-
         stats_legend_text += (
             f'<span style="color:{color}; font-size:{square_fs}px; vertical-align:middle;">■</span> '
             f'<span style="font-size:{group_fs}px; font-weight:bold; vertical-align:middle;">'
             f'{sg["name"]}</span> '
             f'<span style="font-size:{int(23 * legend_scale)}px;">d={distance_txt}</span><br>'
         )
-
     stats_legend_text += (
         f"<br><span style='font-size:{overlap_header_fs}px; font-weight:bold;'>"
         f"<span style='font-family:Arial,sans-serif; font-weight:bold; color:{overlap_color};'>◧◨</span> Subgroup field overlap</span><br>"
@@ -2151,7 +1851,6 @@ else:
         f"<br><span style='font-size:{parameter_mapping_fs}px;'>"
         f"{parameter_mapping_html}</span>"
     )
-
 fig = go.Figure()
 
 # Background first
@@ -2161,7 +1860,6 @@ add_gray_cantor_grid(fig, grid_opacity=cantor_grid_opacity)
 REFERENCE_GRID_NAME = "cantor_reference_grid"
 AB_GRID_TICKS = [(left + width / 2, label) for left, width, label in RECTANGLES]
 grid_x_max = RECTANGLES[-1][0] + RECTANGLES[-1][1]
-
 reference_shapes = []
 for y in range(5, 100, 5):
     reference_shapes.append(dict(
@@ -2170,7 +1868,6 @@ for y in range(5, 100, 5):
         line=dict(color="rgba(0,0,0,0.25)", width=0.7, dash="dash"),
         layer="above"
     ))
-
 for x, _ in AB_GRID_TICKS:
     reference_shapes.append(dict(
         name=REFERENCE_GRID_NAME, type="line",
@@ -2178,7 +1875,6 @@ for x, _ in AB_GRID_TICKS:
         line=dict(color="rgba(0,0,0,0.24)", width=0.65, dash="dash"),
         layer="above"
     ))
-
 fig.update_layout(shapes=reference_shapes)
 
 # User-defined subgroup fields over the gray grid
@@ -2197,7 +1893,6 @@ if show_subgroups and generated_subgroups:
         color_map=active_subgroup_color_map,
         fill_opacity=subgroup_fill_opacity
     )
-
     if show_subgroup_labels and not has_samples:
         for i, sg in enumerate(nonempty_subgroups):
             pts = sg["points"]
@@ -2209,10 +1904,8 @@ if show_subgroups and generated_subgroups:
             x_max = float(pts["x"].max())
             y_min = float(pts["y"].min())
             y_max = float(pts["y"].max())
-
             x_span = max(x_max - x_min, 1.0)
             y_span = max(y_max - y_min, 1.0)
-
             label_x = float(pts["x"].mean()) - 0.08 * x_span
 
             # Scale vertical label offset with field height.
@@ -2249,13 +1942,11 @@ if show_subgroups and generated_subgroups:
                     legendgroup=sg["name"]
                 )
             )
-
     if nonempty_subgroups:
         st.caption(
             "Subgroup fields drawn: "
             + ", ".join(sg["name"] for sg in nonempty_subgroups)
         )
-
     if show_overlap_hatching and nonempty_subgroups:
         add_overlap_hatching(
             fig,
@@ -2316,7 +2007,6 @@ if (not has_samples) and reference_subgroup is not None and subgroup_reference_d
         yanchor="middle",
         align="center"
     )
-
 if has_samples:
     # Sample halo represents classification distance.
     sample_distances = pd.to_numeric(
@@ -2328,12 +2018,10 @@ if has_samples:
         if len(finite_sample_distances) > 0 else 1.0
     )
     max_sample_distance = max(max_sample_distance, 1e-9)
-
     sample_distance_colorscale = (
         adaptive_distance_colorscale(colorscale, finite_sample_distances)
         if colorbar_mode.startswith("Adaptive") else colorscale
     )
-
     hover_text = [
         (
             f"<b>{loc}</b><br>"
@@ -2355,18 +2043,15 @@ if has_samples:
     ]
 
     # Layered markers: distance halo and nearest-subgroup core.
-
     subgroup_color_map = {
         sg["name"]: SUBGROUP_COLORS[i % len(SUBGROUP_COLORS)]
         for i, sg in enumerate(generated_subgroups)
         if not sg["points"].empty
     }
-
     inner_group_colors = [
         subgroup_color_map.get(name, "rgba(120,120,120,0.95)")
         for name in df["Subgroup"]
     ]
-
     outer_black_size = point_size + 10
     color_ring_size = point_size + 8
 
@@ -2446,15 +2131,12 @@ if has_samples:
     if show_subgroup_labels and show_subgroups:
         for sg in [g for g in generated_subgroups if not g["points"].empty]:
             pts = sg["points"]
-
             x_min = float(pts["x"].min())
             x_max = float(pts["x"].max())
             y_min = float(pts["y"].min())
             y_max = float(pts["y"].max())
-
             x_span = max(x_max - x_min, 1.0)
             y_span = max(y_max - y_min, 1.0)
-
             label_x = float(pts["x"].mean()) - 0.08 * x_span
 
             # Scale vertical label offset with field height.
@@ -2467,10 +2149,8 @@ if has_samples:
             # Keep labels near subgroup boundaries.
             label_x = min(max(label_x, x_min + 0.10 * x_span), x_max - 0.10 * x_span)
             label_y = min(max(label_y, y_min + 0.10 * y_span), y_max + 0.60)
-
             letters = "".join(ch for ch in str(sg["name"]) if ch.isalpha())
             short_label = (letters[:2] if len(letters) >= 2 else letters).upper()
-
             fig.add_trace(
                 go.Scatter(
                     x=[label_x],
@@ -2501,7 +2181,6 @@ if has_samples:
             showlegend=False
         )
     )
-
 
 # Draw subgroup abbreviations last, above overlap outlines and sample markers.
 label_traces = [t for t in fig.data if t.meta == "subgroup_abbreviation"]
@@ -2538,8 +2217,6 @@ if has_samples and show_locality_labels:
             standoff=outer_black_size/2+5,xanchor="left" if dx>0 else "right" if dx<0 else "center",
             font=dict(size=locality_label_size,color="black",family="Arial"),
             bgcolor="rgba(255,255,255,0.75)",borderpad=2))
-
-
 tickvals = list(X_LABELS.keys())
 ticktext = [
     f"{ab}<br>CD{str(100 - int(ab[2:])).zfill(2)}"
@@ -2547,9 +2224,7 @@ ticktext = [
 ]
 
 # Garnet-style layout with explicit top and left frame lines.
-
 x_axis_title, y_axis_title, x_axis_title_size, y_axis_title_size = build_dynamic_axis_titles(labels)
-
 fig.update_layout(
     plot_bgcolor="white",
     paper_bgcolor="white",
@@ -2595,7 +2270,6 @@ fig.update_layout(
 # Garnet-style plot frame: left vertical border and thin top border.
 x_min_frame = -30
 x_max_frame = RECTANGLES[-1][0] + RECTANGLES[-1][1]
-
 fig.add_shape(
     type="line",
     x0=x_min_frame,
@@ -2605,7 +2279,6 @@ fig.add_shape(
     line=dict(color="#555555", width=0.8),
     layer="above"
 )
-
 fig.add_shape(
     type="line",
     x0=x_min_frame,
@@ -2617,7 +2290,6 @@ fig.add_shape(
 )
 
 # IN-PLOT STATISTICS / SUBGROUP BOX
-
 # Annotation background follows text during resizing.
 fig.update_layout(
     annotations=sample_annotations + [
@@ -2642,14 +2314,12 @@ fig.update_layout(
     showlegend=False
 )
 
-
 # Interactive inset is rendered entirely in the browser, without Streamlit reruns.
 import streamlit.components.v1 as components
 import json
 import hashlib
 import tempfile
 from plotly.offline import get_plotlyjs
-
 export_figure = fig
 export_ready = True
 show_zoom_inset = st.checkbox("Enable interactive zoom inset", value=False)
@@ -2887,17 +2557,12 @@ window.parent.postMessage({isStreamlitMessage:true,type:'streamlit:componentRead
         export_figure = go.Figure(json.loads(previous['figure']))
     st.caption('Draw or reset the inset, then use the central PNG download below.')
 
-
-
 # Export figure — same dimensions as the displayed figure
-
 st.subheader("Export figure")
 
 def export_overview_png(figure, width, height):
     # Same export engine, dimensions and scale as the original.
     return figure.to_image(format="png", width=width, height=height, scale=2)
-
-
 try:
     # Bind current figure and dimensions for on-demand download.
     streamlit_version = tuple(int(part) for part in package_version("streamlit").split(".")[:2])
@@ -2920,7 +2585,6 @@ except Exception as exc:
         f"Details: {exc}"
     )
 
-
 # Export detailed compositional subgroup overlap statistics
 st.subheader("Export subgroup overlap statistics")
 st.caption(
@@ -2929,7 +2593,6 @@ st.caption(
     "Higher-order intersections are inclusive: their shared compositions also count in the corresponding lower-order intersections. "
     "The analysis uses the same composition domain as the diagram (1 <= A+B <= 99)."
 )
-
 
 def build_overlap_excel(subgroups, overlap_rows, labels):
     sets = subgroup_composition_sets(subgroups)
@@ -3017,7 +2680,6 @@ def build_overlap_excel(subgroups, overlap_rows, labels):
                     width = min(65, max(14, max(len(str(c.value or "")) for c in cells) + 2))
                     ws.column_dimensions[get_column_letter(cells[0].column)].width = width
     return output.getvalue()
-
 try:
     overlap_xlsx = memo_current(
         "overlap_excel", (subgroup_key, tuple(labels)),
@@ -3031,28 +2693,22 @@ try:
     )
 except Exception as exc:
     st.error(f"Overlap statistics export unavailable: {exc}")
-
-
 if has_samples:
     # Statistical classification output
     st.subheader("Distance-based subgroup classification")
-
     st.caption(
         f"Classification -> {classification_distance_title}. "
         f"{classification_method_note}. Each sample is assigned to the subgroup "
         "with the smallest selected multivariate distance. For Mahalanobis, deviations "
         "from each subgroup centroid are scaled by that subgroup's component-wise standard deviations."
     )
-
     if not summary_df.empty:
         st.dataframe(summary_df, use_container_width=False)
-
     if subgroup_means:
         stats_rows = []
         for sg_name in subgroup_means:
             mu = subgroup_means[sg_name]
             sigma = subgroup_sigmas[sg_name]
-
             stats_rows.append({
                 "Subgroup": sg_name,
                 f"{labels[0]} mean": round(float(mu[0]), 2),
@@ -3064,10 +2720,8 @@ if has_samples:
                 f"{labels[3]} mean": round(float(mu[3]), 2),
                 f"{labels[3]} SD": round(float(sigma[3]), 2),
             })
-
         with st.expander("Show subgroup centroid components and standard deviations"):
             st.dataframe(pd.DataFrame(stats_rows), use_container_width=True)
-
     st.subheader("Normalized uploaded data")
     display_df = df[
         [
@@ -3084,7 +2738,6 @@ if has_samples:
         }
     )
     st.dataframe(display_df, use_container_width=False)
-
 else:
     st.caption(
         "No sample points selected. The plot shows the Cantor grid and subgroup fields only."
